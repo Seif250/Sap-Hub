@@ -26,6 +26,8 @@
 
   let regSession = null; // { studentId, regUrl, contextUrl, secureId, cookie, centreKey, controls, popupOpen }
   let lastGuardiansByStudent = {};
+  const scheduleCache = new Map(); // cacheKey -> { data, ts }
+  const SCHEDULE_CACHE_TTL_MS = 180000; // 3 minutes
 
   /**
    * Extracts total row count (crc / aria-rowcount / iContentRowCount) specifically for the
@@ -52,11 +54,7 @@
         return parseInt(m[1], 10);
       }
     }
-    const fallbackM =
-      xmlBody.match(/aria-rowcount="(\d+)"/i) ||
-      xmlBody.match(/iContentRowCount="(\d+)"/i) ||
-      xmlBody.match(/data-itemcount="(\d+)"/i);
-    return fallbackM ? parseInt(fallbackM[1], 10) : null;
+    return null;
   }
 
   function buildPopupSearchEvents(ctl, { courseCode = "", year = "", classDesc = undefined } = {}) {
@@ -297,15 +295,23 @@
     cookie = SAP.mergeCookies(cookie, phRes.setCookie);
     let ctl = SAP.parseRegistrationControls(phRes.body, true);
 
-    // Step 12: Select Target Teaching Centre
+    // Step 12: Select Target Teaching Centre (skip redundant POST if SAP already initialized on this exact centre!)
     const sapCentreKey = String(centreKey || "05001351").split("_")[0];
-    const selCentreQueue =
-      `ComboBox_Select~E002Id~E004${ctl.centreComboId}~E005Key~E004${sapCentreKey}~E005ByEnter~E004false~E003~E002ResponseData~E004delta~E005ClientAction~E004submit~E003~E002~E003` +
-      `~E001Form_Request~E002Id~E004sap.client.SsrClient.form~E005Async~E004false~E005FocusInfo~E004~E005Hash~E004~E005DomChanged~E004false~E005IsDirty~E004true~E003~E002ResponseData~E004delta~E003~E002~E003`;
-    const cRes = await proxy({ url: contextUrl, method: "POST", cookie, body: postRegBody(secureId, selCentreQueue) });
-    if (cRes.ok && cRes.body) {
-      cookie = SAP.mergeCookies(cookie, cRes.setCookie);
-      ctl = mergeRegControls(ctl, SAP.parseRegistrationControls(cRes.body));
+    const phDec = SAP.decodeHtmlEntities(phRes.body);
+    const alreadyOnCentre = Boolean(
+      ctl.centreComboId &&
+      new RegExp(`id="${ctl.centreComboId}"[^>]*lsdata='\\{[^']*?"0"\\s*:\\s*"${sapCentreKey}"`, "i").test(phDec)
+    );
+    let cRes = { ok: false, body: "" };
+    if (!alreadyOnCentre) {
+      const selCentreQueue =
+        `ComboBox_Select~E002Id~E004${ctl.centreComboId}~E005Key~E004${sapCentreKey}~E005ByEnter~E004false~E003~E002ResponseData~E004delta~E005ClientAction~E004submit~E003~E002~E003` +
+        `~E001Form_Request~E002Id~E004sap.client.SsrClient.form~E005Async~E004false~E005FocusInfo~E004~E005Hash~E004~E005DomChanged~E004false~E005IsDirty~E004true~E003~E002ResponseData~E004delta~E003~E002~E003`;
+      cRes = await proxy({ url: contextUrl, method: "POST", cookie, body: postRegBody(secureId, selCentreQueue) });
+      if (cRes.ok && cRes.body) {
+        cookie = SAP.mergeCookies(cookie, cRes.setCookie);
+        ctl = mergeRegControls(ctl, SAP.parseRegistrationControls(cRes.body));
+      }
     }
 
     // Step 13: Cancel Package Popup (WDAA) ONLY IF a package popup is open in SAP!
@@ -507,9 +513,28 @@
     subLevelFilter = "",
     bookingAction = "reservation",
     isAdult = null,
+    forceRefresh = false,
     onStep,
   }) {
     const cleanId = String(studentId || "").padStart(10, "0");
+    // Normalize legacy Early Years course codes (<BRANCH>-EY / EY1 / EY2 / EY3) to SAP's real <BRANCH>-LTWT code
+    courseCode = String(courseCode || "").replace(/-(?:EY[1-3]?)$/i, "-LTWT");
+    const isEarlyYearsCourse = /-LTWT$/i.test(courseCode);
+    // Keep Ducks/Owls & Lesson Count filtering client-side on LTWT so SAP returns all Early Years schedules in 1 pass
+    const effectiveSubFilter = isEarlyYearsCourse && /^(?:ducks|owls)$/i.test(String(subLevelFilter || "").trim())
+      ? ""
+      : subLevelFilter;
+    const schedKey = `${centreKey}|${courseCode}|${year}|${effectiveSubFilter || ""}|${bookingAction}`;
+    if (!forceRefresh) {
+      const hit = scheduleCache.get(schedKey);
+      if (hit && Date.now() - hit.ts < SCHEDULE_CACHE_TTL_MS) {
+        return {
+          ...hit.data,
+          classes: hit.data.classes.map((c) => ({ ...c })),
+          fromCache: true,
+        };
+      }
+    }
     const hadSessionBefore = Boolean(regSession);
     let rs = await ensureRegistrationPopup({ studentId: cleanId, centreKey, bookingAction, isAdult, onStep });
 
@@ -531,7 +556,7 @@
         );
       }
       if (c.classDescInputId) {
-        const descVal = subLevelFilter ? `*${subLevelFilter}*` : "";
+        const descVal = effectiveSubFilter ? `*${effectiveSubFilter}*` : "";
         evs.push(
           `ComboBox_Change~E002Id~E004${c.classDescInputId}~E005Value~E004${SAP.sapEscape(descVal)}~E003~E002ResponseData~E004delta~E005EnqueueCardinality~E004single~E005Delay~E004full~E003~E002~E003`
         );
@@ -567,6 +592,36 @@
     rs.controls = mergeRegControls(rs.controls, SAP.parseRegistrationControls(sRes.body));
 
     let parsedInitial = SAP.parseRegistrationClasses(sRes.body);
+    // Early Years resilience fallback: if <BRANCH>-LTWT with year returned 0 rows, try blank year ("") once
+    if (isEarlyYearsCourse && parsedInitial.length === 0 && year) {
+      const noYearEvents = [];
+      if (rs.controls.courseInputId) {
+        noYearEvents.push(
+          `ComboBox_Change~E002Id~E004${rs.controls.courseInputId}~E005Value~E004${SAP.sapEscape(courseCode)}~E003~E002ResponseData~E004delta~E005EnqueueCardinality~E004single~E005Delay~E004full~E003~E002~E003`
+        );
+      }
+      if (rs.controls.yearInputId) {
+        noYearEvents.push(
+          `ComboBox_Change~E002Id~E004${rs.controls.yearInputId}~E005Value~E004~E003~E002ResponseData~E004delta~E005EnqueueCardinality~E004single~E005Delay~E004full~E003~E002~E003`
+        );
+      }
+      if (rs.controls.classDescInputId) {
+        noYearEvents.push(
+          `ComboBox_Change~E002Id~E004${rs.controls.classDescInputId}~E005Value~E004~E003~E002ResponseData~E004delta~E005EnqueueCardinality~E004single~E005Delay~E004full~E003~E002~E003`
+        );
+      }
+      noYearEvents.push(
+        `Button_Press~E002Id~E004${rs.controls.searchBtnId || "WD0562"}~E003~E002ResponseData~E004delta~E005ClientAction~E004submit~E003~E002~E003`,
+        `Form_Request~E002Id~E004sap.client.SsrClient.form~E005Async~E004false~E005FocusInfo~E004~E005Hash~E004~E005DomChanged~E004false~E005IsDirty~E004true~E003~E002ResponseData~E004delta~E003~E002~E003`
+      );
+      const nyRes = await proxy({ url: rs.contextUrl, method: "POST", cookie: rs.cookie, body: postRegBody(rs.secureId, noYearEvents.join("~E001")) });
+      if (nyRes.ok && nyRes.body) {
+        rs.cookie = SAP.mergeCookies(rs.cookie, nyRes.setCookie);
+        rs.controls = mergeRegControls(rs.controls, SAP.parseRegistrationControls(nyRes.body));
+        parsedInitial = SAP.parseRegistrationClasses(nyRes.body);
+        sRes = nyRes;
+      }
+    }
     // Branch-mismatch guard: if cached session returned classes for a different branch (e.g. CTS instead of AGU), re-init fresh
     const expectedPrefix = (courseCode && courseCode.split("-")[0] || "").trim().toUpperCase();
     const hasBranchMismatch =
@@ -660,12 +715,24 @@
       }
     }
 
-    return {
+    rs.lastPopupQuery = {
+      centreKey,
+      courseCode,
+      year: year || "2026",
+      classDesc: subLevelFilter ? `*${subLevelFilter}*` : "",
+      topClasses: allClasses.filter((c) => c.firstVisibleIndex === 0 && c.triggerCellId).map((c) => ({ ...c })),
+    };
+
+    const resultPayload = {
       centreKey,
       courseCode,
       classes: allClasses,
       messages,
     };
+    if (allClasses.length > 0) {
+      scheduleCache.set(schedKey, { data: resultPayload, ts: Date.now() });
+    }
+    return resultPayload;
   }
 
   /**
@@ -761,9 +828,7 @@
     if (/\b(AD Beg|Beginner|Beg\s+[A-E])\b/i.test(cls)) return "AD Beg";
     if (/\b(?:BCE|British\s*Council\s*English|\d{1,2}L(?:\s*\/\s*\d{1,2}M)?)\b/i.test(cls)) return "BCE";
     if (/\bIELTS\b/i.test(cls)) return "IELTS";
-    if (/\b(Owls|EY3)\b/i.test(cls)) return "EY3";
-    if (/\b(Ducks|EY2)\b/i.test(cls)) return "EY2";
-    if (/\bEY1\b/i.test(cls)) return "EY1";
+    if (/\b(LTWT|Timmy|Owls|Ducks|EY[1-3]?|Early\s*Years)\b/i.test(cls)) return "LTWT";
     const ppM = cls.match(/\b(?:PriPlus|Primary\s*Plus\s*)(\d)\b/i);
     if (ppM) return `PP${ppM[1]}`;
     const secM = cls.match(/\b(?:SecPlus|Secondary\s*Plus\s*)([A-C][12](?:\.[12])?)\b/i);
@@ -963,12 +1028,8 @@
             itemCourseCode = `${branchPrefix}-BCE`;
           } else if (/\bIELTS\b/i.test(cls)) {
             itemCourseCode = `${branchPrefix}-IELTS`;
-          } else if (/\b(Owls|EY3)\b/i.test(cls)) {
-            itemCourseCode = `${branchPrefix}-EY3`;
-          } else if (/\b(Ducks|EY2)\b/i.test(cls)) {
-            itemCourseCode = `${branchPrefix}-EY2`;
-          } else if (/\b(EY1)\b/i.test(cls)) {
-            itemCourseCode = `${branchPrefix}-EY1`;
+          } else if (/\b(LTWT|Timmy|Owls|Ducks|EY[1-3]?|Early\s*Years)\b/i.test(cls)) {
+            itemCourseCode = `${branchPrefix}-LTWT`;
           } else {
             itemCourseCode = primaryCourseCode;
           }
@@ -1097,21 +1158,62 @@
 
         const norm = (str) => String(str || "").replace(/[\s\-_/–—\(\)]+/g, "").toLowerCase();
         // Convert 12h AM/PM times into 24h before normalizing so e.g. "4:00 PM" matches "16:00"
-        const normTime = (str) => {
-          let s = String(str || "");
-          s = s.replace(/(\d{1,2}):(\d{2})\s*(am|pm)/gi, (_, h, m, meridiem) => {
+        const to24Text = (str) =>
+          String(str || "").replace(/(\d{1,2}):(\d{2})\s*(am|pm)/gi, (_, h, m, meridiem) => {
             let hour = parseInt(h, 10);
             if (/pm/i.test(meridiem) && hour < 12) hour += 12;
             if (/am/i.test(meridiem) && hour === 12) hour = 0;
             return `${String(hour).padStart(2, "0")}:${m}`;
           });
-          return norm(s);
-        };
+        const normTime = (str) => norm(to24Text(str));
         const cleanCore = (s) => normTime(s).replace(/^t\d+/g, "").replace(/t\d+$/g, "");
+
+        // Strict compatibility guard: never allow fallback steps to cross-match a different
+        // Beginner letter (Beg A vs Beg D), time slot, day pattern, term, branch, or course level.
+        const extractIdentity = (clsStr) => {
+          const s24 = to24Text(clsStr);
+          const normBranch = (code) => {
+            const u = (code || "").toUpperCase();
+            if (u === "NCA") return "AIS";
+            if (u === "BSA") return "ALX";
+            return u;
+          };
+          const brM = s24.match(/^\s*(AGU|CTS|OCT|HEL|AIS|NCA|ALX|BSA|KLS)\b/i);
+          const begM = s24.match(/\bBeg\s*([A-E])(?=\b|\d|\s|$)/i);
+          const termM = s24.match(/\b(?:Term\s*|T)(\d{1,2})\b/i);
+          const timeM = s24.match(/(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})/);
+          const daysM = s24.match(/\b((?:Sun|Mon|Tue|Wed|Thu|Fri|Sat)(?:\/(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat))*)(?=\b|\d|\/|\s|$)/i);
+          const pkgM = s24.match(/\b(\d{1,2}L)\b/i);
+          const lvlM = s24.match(/\b(PP\d|PriPlus\s*\d|S[A-C][12](?:\.[12])?|SecPlus\s*[A-C][12](?:\.[12])?|US[A-C][12](?:\.[12])?|EY[1-3]|PSt[AB]|Ducks|Owls|IELTS)\b/i);
+          return {
+            branch: brM ? normBranch(brM[1]) : "",
+            beg: begM ? begM[1].toUpperCase() : "",
+            term: termM ? termM[1] : "",
+            time: timeM ? `${timeM[1].padStart(2, "0")}:${timeM[2]}-${timeM[3].padStart(2, "0")}:${timeM[4]}` : "",
+            days: daysM ? daysM[1].toLowerCase() : "",
+            pkg: pkgM ? pkgM[1].toUpperCase() : "",
+            lvl: lvlM ? lvlM[1].replace(/\s+/g, "").toUpperCase() : "",
+          };
+        };
+
+        const targetId = extractIdentity(item.className);
+        const hasClassConflict = (candidateName) => {
+          const candId = extractIdentity(candidateName);
+          if (targetId.branch && candId.branch && targetId.branch !== candId.branch) return true;
+          if (targetId.beg && candId.beg && targetId.beg !== candId.beg) return true;
+          if (targetId.term && candId.term && targetId.term !== candId.term) return true;
+          if (targetId.time && candId.time && targetId.time !== candId.time) return true;
+          if (targetId.days && candId.days && targetId.days !== candId.days) return true;
+          if (targetId.pkg && candId.pkg && targetId.pkg !== candId.pkg) return true;
+          if (targetId.lvl && candId.lvl && targetId.lvl !== candId.lvl) return true;
+          return false;
+        };
+
         const itemNorm = normTime(item.className);
         const itemCore = cleanCore(item.className);
         const itemStartDate = item.startDate || item.start || "";
         const itemEndDate = item.endDate || item.end || "";
+        const isMonthlyPkg = /\b(?:BCE|\d{1,2}L)\b/i.test(item.className || "") && !targetId.time && !targetId.days;
 
         const findMatchedClass = (classes) => {
           if (!Array.isArray(classes) || classes.length === 0) return null;
@@ -1124,25 +1226,35 @@
           // 2. Core name match (ignoring T1..T11 prefix/suffix differences) + start date
           if (itemStartDate) {
             const coreMatch = classes.find(
-              (c) => c.startDate === itemStartDate && (cleanCore(c.className) === itemCore || cleanCore(c.className).includes(itemCore) || itemCore.includes(cleanCore(c.className)))
+              (c) =>
+                !hasClassConflict(c.className) &&
+                c.startDate === itemStartDate &&
+                (cleanCore(c.className) === itemCore || cleanCore(c.className).includes(itemCore) || itemCore.includes(cleanCore(c.className)))
             );
             if (coreMatch) return coreMatch;
           }
 
           // 3. Exact normalized name
-          const nameMatch = classes.find((c) => normTime(c.className) === itemNorm || cleanCore(c.className) === itemCore);
+          const nameMatch = classes.find(
+            (c) => !hasClassConflict(c.className) && (normTime(c.className) === itemNorm || cleanCore(c.className) === itemCore)
+          );
           if (nameMatch) return nameMatch;
 
-          // 4. Exact start date and end date span match (for monthly/term packages)
-          if (itemStartDate && itemEndDate) {
-            const dateSpanMatch = classes.find((c) => c.startDate === itemStartDate && c.endDate === itemEndDate);
+          // 4. Exact start date and end date span match (STRICTLY only for undated monthly/term packages like BCE 20L 3M, never Beginner/YL classes!)
+          if (isMonthlyPkg && itemStartDate && itemEndDate) {
+            const dateSpanMatch = classes.find(
+              (c) => !hasClassConflict(c.className) && c.startDate === itemStartDate && c.endDate === itemEndDate
+            );
             if (dateSpanMatch) return dateSpanMatch;
           }
 
-          // 5. Start date + names contain each other
+          // 5. Start date + names contain each other (strictly guarded by identity compatibility)
           if (itemStartDate) {
             const dateMatch = classes.find(
-              (c) => c.startDate === itemStartDate && (norm(c.className).includes(norm(item.className)) || norm(item.className).includes(norm(c.className)))
+              (c) =>
+                !hasClassConflict(c.className) &&
+                c.startDate === itemStartDate &&
+                (norm(c.className).includes(norm(item.className)) || norm(item.className).includes(norm(c.className)))
             );
             if (dateMatch) return dateMatch;
           }
@@ -1155,9 +1267,11 @@
 
           if (!initialClasses || initialClasses.length === 0) return null;
           const activeTbl = (initialClasses[0] && initialClasses[0].tableId) || rs.controls.scheduleTableId || "WD0592";
-          const rowCount = extractScheduleRowCount(initialBody, activeTbl);
-          if (rowCount === 0 || (rowCount !== null && rowCount <= initialClasses.length)) return null;
-          const maxTarget = rowCount && rowCount > 0 ? rowCount : 120;
+          const parsedCount = extractScheduleRowCount(initialBody, activeTbl);
+          const minKnownCount = typeof preferStartIdx === "number" && preferStartIdx > 0 ? preferStartIdx + 5 : 0;
+          const rowCount = parsedCount !== null && parsedCount > 0 ? Math.max(parsedCount, minKnownCount) : null;
+          if (rowCount !== null && rowCount <= initialClasses.length && minKnownCount <= initialClasses.length) return null;
+          const maxTarget = rowCount && rowCount > 0 ? rowCount : Math.max(120, minKnownCount);
 
           const scrollIndicesToTry = [];
           if (typeof preferStartIdx === "number" && preferStartIdx > 0) {
@@ -1170,11 +1284,13 @@
             scrollIndicesToTry.push(0);
           }
 
-          let prevSignature = Array.isArray(initialClasses)
+          let prevSeqSig = Array.isArray(initialClasses)
             ? initialClasses.map((c) => `${c.className}|${c.startDate}|${c.rowIndex}`).join("||")
             : "";
 
-          for (const scrollIdx of scrollIndicesToTry) {
+          for (let si = 0; si < scrollIndicesToTry.length; si++) {
+            const scrollIdx = scrollIndicesToTry[si];
+            const isPreferredJump = si === 0 && typeof preferStartIdx === "number" && preferStartIdx > 0 && scrollIdx === preferStartIdx;
             onStep && onStep(`Locating "${item.className}" in SAP popup (scrolling to row ${scrollIdx})…`);
             const scrollQ =
               `SapTable_VerticalScroll~E002Id~E004${activeTbl}~E005FirstVisibleItemIndex~E004${scrollIdx}~E005Action~E004DIRECT~E005CellId~E004~E005AccessType~E004SCROLLBAR~E005SelectionFollowFocus~E004false~E005Shift~E004false~E005Ctrl~E004false~E005Alt~E004false~E003~E002ResponseData~E004delta~E005ClientAction~E004submit~E003~E002~E003` +
@@ -1194,10 +1310,10 @@
             if (found) return found;
 
             const sig = scrolledClasses.map((c) => `${c.className}|${c.startDate}|${c.rowIndex}`).join("||");
-            if (scrollIdx > 0 && (scrolledClasses.length === 0 || (sig && sig === prevSignature))) {
+            if (!isPreferredJump && scrollIdx > 0 && (scrolledClasses.length === 0 || (sig && sig === prevSeqSig))) {
               break;
             }
-            if (sig) prevSignature = sig;
+            if (!isPreferredJump && sig) prevSeqSig = sig;
           }
           return null;
         };
@@ -1250,7 +1366,7 @@
           }
         }
 
-        if (!matchedClass || !matchedClass.triggerCellId) {
+        if (!matchedClass || !matchedClass.triggerCellId || hasClassConflict(matchedClass.className)) {
           throw new Error(`Target class "${item.className}" could not be located in SAP schedule table.`);
         }
 
@@ -1656,6 +1772,14 @@
    * and registers each group in its own SAP registration session, releasing and saving each one cleanly.
    */
   async function bookClassInSap(opts) {
+    try {
+      return await _bookMultiGroupsInternal(opts);
+    } finally {
+      scheduleCache.clear();
+    }
+  }
+
+  async function _bookMultiGroupsInternal(opts) {
     const {
       studentId,
       centreKey,
@@ -1762,43 +1886,172 @@
     const regVdom = document.createElement("div");
     try {
       let info = null;
-      if (booking && booking.linkId) {
+      if (booking) {
         info = await withSapLock(async () => {
+          const activateModRegLink = async (sessObj, linkIdToClick) => {
+            if (!sessObj || !linkIdToClick) return null;
+            onStep && onStep("Opening exact booking record in SAP (MODREGID)…");
+            const linkRes = await proxy({
+              url: sessObj.contextUrl,
+              method: "POST",
+              cookie: sessObj.cookie,
+              body: postBody(sessObj.secureId, SAP.buildLinkActivateQueue(linkIdToClick)),
+            });
+            if (linkRes.ok && linkRes.body && !linkRes.body.includes("SAMLRequest") && linkRes.sessionState !== "RELEASED") {
+              const linkUnesc = String(linkRes.body)
+                .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+                .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+              const linkUrlM = linkUnesc.match(/"url"\s*:\s*"([^"]+)"/i);
+              if (linkUrlM) {
+                clearSession();
+                let redirectUrl = linkUrlM[1];
+                if (redirectUrl.startsWith("/")) redirectUrl = `${SAP.SAP_ORIGIN}${redirectUrl}`;
+                return {
+                  redirectUrl,
+                  cookie: SAP.mergeCookies(sessObj.cookie, linkRes.setCookie),
+                  viaModRegId: /MODREGID=/i.test(redirectUrl),
+                };
+              }
+            }
+            return null;
+          };
+
+          const matchHistoryBookingLink = (histList) => {
+            if (!Array.isArray(histList) || histList.length === 0) return "";
+            const norm = (x) => String(x || "").trim().toLowerCase();
+            const bCourse = norm(booking.courseCode);
+            const bClass = norm(booking.className);
+            const bStatus = norm(booking.status);
+            const bDate = norm(booking.bookingDate);
+            const bSession = norm(booking.session);
+            let best = null;
+            let bestSc = 0;
+            for (const hb of histList) {
+              if (!hb.linkId) continue;
+              let sc = 0;
+              if (bClass && norm(hb.className) === bClass) sc += 100;
+              else if (bClass && hb.className && (norm(hb.className).includes(bClass) || bClass.includes(norm(hb.className)))) sc += 60;
+              if (bCourse && norm(hb.courseCode) === bCourse) sc += 50;
+              if (bStatus && norm(hb.status) === bStatus) sc += 30;
+              if (bDate && norm(hb.bookingDate) === bDate) sc += 25;
+              if (bSession && norm(hb.session) === bSession) sc += 20;
+              if (sc > bestSc) {
+                bestSc = sc;
+                best = hb;
+              }
+            }
+            if (best && bestSc >= 50) return best.linkId;
+            if (histList.length === 1 && histList[0].linkId) return histList[0].linkId;
+            return "";
+          };
+
+          // 1. Fast path: already on Booking History for this student
           const curSess = getSession && getSession();
           if (
             curSess &&
             curSess.contextUrl &&
             curSess.secureId &&
             curSess.currentStudentId === cleanId &&
-            curSess.screen === "HISTORY"
+            curSess.screen === "HISTORY" &&
+            booking.linkId
           ) {
             try {
-              onStep && onStep("Opening exact booking record in SAP (MODREGID)…");
-              const linkRes = await proxy({
-                url: curSess.contextUrl,
-                method: "POST",
-                cookie: curSess.cookie,
-                body: postBody(curSess.secureId, SAP.buildLinkActivateQueue(booking.linkId)),
-              });
-              if (linkRes.ok && linkRes.body && !linkRes.body.includes("SAMLRequest") && linkRes.sessionState !== "RELEASED") {
-                const linkUnesc = String(linkRes.body)
-                  .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
-                  .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
-                const linkUrlM = linkUnesc.match(/"url"\s*:\s*"([^"]+)"/i);
-                if (linkUrlM) {
-                  clearSession();
-                  let redirectUrl = linkUrlM[1];
-                  if (redirectUrl.startsWith("/")) redirectUrl = `${SAP.SAP_ORIGIN}${redirectUrl}`;
-                  return {
-                    redirectUrl,
-                    cookie: SAP.mergeCookies(curSess.cookie, linkRes.setCookie),
-                    viaModRegId: /MODREGID=/i.test(redirectUrl),
-                  };
+              const directInfo = await activateModRegLink(curSess, booking.linkId);
+              if (directInfo) return directInfo;
+            } catch (_) { }
+          }
+
+          // 2. Reliable MODREGID navigation via Booking History (essential for Webshop/Online EG Consultations & cached students!)
+          try {
+            let sess = null;
+            let det = null;
+            if (
+              curSess &&
+              curSess.contextUrl &&
+              curSess.secureId &&
+              curSess.currentStudentId === cleanId &&
+              curSess.screen === "DETAIL"
+            ) {
+              sess = curSess;
+              det = SAP.parseStudentDetailScreen(vdom, "");
+            } else {
+              sess = await ensureSearchScreen(onStep);
+              onStep && onStep(`Opening Booking History in SAP for ${cleanId}…`);
+              const crit = [{ label: "Student ID", controlId: sess.controls.studentId, value: cleanId }];
+              let sr = await runSearch(sess, crit);
+              if (!sr.ok || !sr.body || sr.body.includes("SAMLRequest") || sr.sessionState === "RELEASED") {
+                sess = await connect(onStep);
+                sr = await runSearch(sess, [{ label: "Student ID", controlId: sess.controls.studentId, value: cleanId }]);
+              }
+              if (sr.ok && sr.body) {
+                sess.cookie = SAP.mergeCookies(sess.cookie, sr.setCookie);
+                SAP.applySapDeltaUpdates(sr.body, vdom);
+                const foundStudents = SAP.parseSearchResults(vdom, sr.body);
+                const exact = foundStudents.find((s) => s.studentNumber === cleanId) || foundStudents[0];
+                if (exact && exact.linkId) {
+                  const dRes = await proxy({
+                    url: sess.contextUrl,
+                    method: "POST",
+                    cookie: sess.cookie,
+                    body: postBody(sess.secureId, SAP.buildLinkActivateQueue(exact.linkId)),
+                  });
+                  if (dRes.ok && dRes.body) {
+                    sess.cookie = SAP.mergeCookies(sess.cookie, dRes.setCookie);
+                    vdom.innerHTML = "";
+                    SAP.applySapDeltaUpdates(dRes.body, vdom);
+                    det = SAP.parseStudentDetailScreen(vdom, dRes.body);
+                    sess.currentStudentId = cleanId;
+                    sess.screen = "DETAIL";
+                    sess.registrationBtn = (det.menuIds && det.menuIds.registrationBtn) || sess.registrationBtn;
+                    sess.backToSearchBtn = (det.menuIds && det.menuIds.backToSearchBtn) || sess.backToSearchBtn;
+                  }
                 }
               }
-            } catch (e) {
-              // Fall back cleanly to Registration URL flow
             }
+
+            if (sess && sess.screen === "DETAIL" && det && det.menuIds) {
+              const { historyPopupId, bookingHistoryItemId, historyMenuBtn } = det.menuIds;
+              const hRes = await proxy({
+                url: sess.contextUrl,
+                method: "POST",
+                cookie: sess.cookie,
+                body: postBody(sess.secureId, SAP.buildBookingHistoryQueue(historyPopupId, bookingHistoryItemId, historyMenuBtn)),
+              });
+              if (hRes.ok && hRes.body && !hRes.body.includes("SAMLRequest") && hRes.sessionState !== "RELEASED") {
+                sess.cookie = SAP.mergeCookies(sess.cookie, hRes.setCookie);
+                SAP.applySapDeltaUpdates(hRes.body, vdom);
+                let parsedHist = SAP.parseBookingHistoryScreen(vdom, hRes.body);
+                let histBookings = parsedHist.bookings || [];
+                sess.backFromHistoryBtn = parsedHist.backFromHistoryBtn || SAP.DEFAULT_CONTROLS.backFromHistoryBtn;
+                sess.screen = "HISTORY";
+
+                let targetLinkId = matchHistoryBookingLink(histBookings) || booking.linkId || "";
+                const crcM =
+                  hRes.body.match(/id="([A-Za-z0-9_]+)"[^>]+(?:ct="STCS"|ct="ST5")[^>]*\scrc="(\d+)"/i) ||
+                  hRes.body.match(/id="([A-Za-z0-9_]+)"[^>]+crc="(\d+)"/i);
+                const totalCrc = crcM ? parseInt(crcM[2], 10) : 0;
+                const histTblId = crcM ? crcM[1] : "WD0A75";
+                if (!targetLinkId && totalCrc > histBookings.length) {
+                  const moreQ = `SapTableCS_TableResize~E002Id~E004${histTblId}~E005VisibleContentRowCount~E004${totalCrc}~E003~E002ResponseData~E004delta~E005EnqueueCardinality~E004single~E003~E002~E003~E001SapTableCS_RequestData~E002Id~E004${histTblId}~E005DataFragments~E004${histBookings.length}~002C${totalCrc}~003B~E005FirstVisibleContentRowIndex~E0040~E005VisibleContentRowCount~E004${totalCrc}~E003~E002ResponseData~E004delta~E005ClientAction~E004submitAsync~E003~E002~E003~E001Form_Request~E002Id~E004sap.client.SsrClient.form~E005Async~E004true~E005FocusInfo~E004~E005Hash~E004~E005DomChanged~E004false~E005IsDirty~E004false~E003~E002ResponseData~E004delta~E003~E002~E003`;
+                  const moreRes = await proxy({ url: sess.contextUrl, method: "POST", cookie: sess.cookie, body: postBody(sess.secureId, moreQ) });
+                  if (moreRes.ok && moreRes.body) {
+                    sess.cookie = SAP.mergeCookies(sess.cookie, moreRes.setCookie);
+                    SAP.applySapDeltaUpdates(moreRes.body, vdom);
+                    parsedHist = SAP.parseBookingHistoryScreen(vdom, moreRes.body, histBookings);
+                    histBookings = parsedHist.bookings || histBookings;
+                    targetLinkId = matchHistoryBookingLink(histBookings);
+                  }
+                }
+
+                if (targetLinkId) {
+                  booking.linkId = targetLinkId;
+                  const modInfo = await activateModRegLink(sess, targetLinkId);
+                  if (modInfo) return modInfo;
+                }
+              }
+            }
+          } catch (_) {
+            // Cleanly fall through to obtainStudentRegistrationUrl
           }
           return null;
         });
@@ -2130,8 +2383,8 @@
       const hasPanelData = Boolean(
         openedViaModRegId &&
         details &&
-        details.courseDetails &&
-        (details.courseDetails.course || details.courseDetails.begin)
+        ((details.courseDetails && (details.courseDetails.course || details.courseDetails.begin)) ||
+          (details.placementTest && (details.placementTest.date || details.placementTest.timeSlot)))
       );
       return {
         ok: true,
@@ -2157,6 +2410,7 @@
       (regSession && regSession.controls && regSession.controls.guardiansList) ||
       (studentId ? lastGuardiansByStudent[String(studentId).padStart(10, "0")] : Object.values(lastGuardiansByStudent)[0]) ||
       [],
-    _resetRegSession: () => { regSession = null; },
+    _resetRegSession: () => { regSession = null; scheduleCache.clear(); },
+    clearScheduleCache: () => { scheduleCache.clear(); },
   });
 })(window);

@@ -4,16 +4,13 @@
 // ============================================================================
 (function (global) {
   const React = global.React;
-  const { useState, useEffect } = React;
+  const { useState, useEffect, useRef } = React;
   const { html, Icon, fmtDate } = global.UIKit;
   const SAPC = global.SAPClient;
   const Svc = global.SapService;
 
   const COURSE_OPTIONS = [
-    { value: "EY", label: "Early Years (General • EY)" },
-    { value: "EY2", label: "Early Years 2 (Ducks • 4y • EY2)" },
-    { value: "EY3", label: "Early Years 3 (Owls • 5y • EY3)" },
-    { value: "EY1", label: "Early Years 1 (3y • EY1)" },
+    { value: "LTWT", label: "Early Years (Ducks & Owls • LTWT)" },
     { value: "PStA", label: "Primary Starter A (PStA)" },
     { value: "PStB", label: "Primary Starter B (PStB)" },
     { value: "PP1", label: "Primary Plus 1 (PP1)" },
@@ -48,6 +45,55 @@
     { value: "40L", label: "40 Credits (6 months)" },
     { value: "60L", label: "60 Credits (9 months)" },
   ];
+
+  const EY_GROUP_OPTIONS = [
+    { value: "", label: "All Early Years (Ducks & Owls)" },
+    { value: "Ducks", label: "Ducks (Age 4 • EY2)" },
+    { value: "Owls", label: "Owls (Age 5 • EY3)" },
+  ];
+
+  const EY_LESSON_PRESETS = [
+    { value: "9L", num: 9, label: "9 Lessons (1 Term • 18h)" },
+    { value: "18L", num: 18, label: "18 Lessons (2 Terms • 36h)" },
+    { value: "27L", num: 27, label: "27 Lessons (3 Terms • 54h)" },
+    { value: "36L", num: 36, label: "36 Lessons (4 Terms • 72h)" },
+  ];
+
+  const matchEyGroup = (cls, grp) => {
+    if (!grp) return true;
+    const str = `${(cls && cls.className) || ""} ${(cls && cls.academicLevel) || ""} ${(cls && cls.eventType) || ""} ${(cls && cls.session) || ""} ${(cls && cls._allCellsText) || ""}`;
+    if (grp === "Ducks") {
+      return /\bducks\b|\bey\s*2\b|early\s*years\s*2|pre[\s-]*school\s*1|\b4\s*y|\bltwt\s*1\b|\btimmy\s*1\b/i.test(str);
+    }
+    if (grp === "Owls") {
+      return /\bowls\b|\bey\s*3\b|early\s*years\s*3|pre[\s-]*school\s*2|\b5\s*y|\bltwt\s*2\b|\btimmy\s*2\b/i.test(str);
+    }
+    return true;
+  };
+
+  const getEyLessonSignature = (cls) => {
+    if (!cls) return { num: null, rawEvent: "" };
+    if (cls.lessonCount) return { num: cls.lessonCount, rawEvent: cls.eventType || "" };
+    const str = `${cls.eventType || ""} ${cls.className || ""} ${cls._allCellsText || ""}`;
+    const m = str.match(/\b(\d{1,2})\s*(?:Lessons?|L\b|Sessions?|Lectures?)/i);
+    return {
+      num: m ? parseInt(m[1], 10) : null,
+      rawEvent: String(cls.eventType || "").trim(),
+    };
+  };
+
+  const matchEyLessonFilter = (cls, filterVal) => {
+    if (!filterVal) return true;
+    const sig = getEyLessonSignature(cls);
+    const numM = filterVal.match(/^(\d{1,2})L$/i);
+    if (numM) {
+      return sig.num === parseInt(numM[1], 10);
+    }
+    if (filterVal.startsWith("EVT:")) {
+      return sig.rawEvent.toLowerCase() === filterVal.slice(4).toLowerCase();
+    }
+    return `${cls.eventType || ""} ${cls.className || ""}`.toLowerCase().includes(filterVal.toLowerCase());
+  };
 
   const matchBcePackage = (cls, pkgValue) => {
     if (!pkgValue) return true;
@@ -101,6 +147,8 @@
     const [courseSuffix, setCourseSuffix] = useState("AD Beg");
     const [subLevelFilter, setSubLevelFilter] = useState("");
     const [eventTypeFilter, setEventTypeFilter] = useState("");
+    const [eyGroupFilter, setEyGroupFilter] = useState("");
+    const [eyLessonsFilter, setEyLessonsFilter] = useState("");
     const [quickFilter, setQuickFilter] = useState("");
     const [onlyAvailable, setOnlyAvailable] = useState(false);
     const [sortConfig, setSortConfig] = useState({ key: "startDate", dir: 1 }); // dir: 1 = asc, -1 = desc
@@ -145,6 +193,7 @@
     const [errorMsg, setErrorMsg] = useState("");
     const [classesList, setClassesList] = useState([]);
     const [searched, setSearched] = useState(false);
+    const [isFromCache, setIsFromCache] = useState(false);
     const [branchResultsMap, setBranchResultsMap] = useState({});
     const [bookingBusyId, setBookingBusyId] = useState(null);
     const [bookingResult, setBookingResult] = useState(null);
@@ -153,6 +202,202 @@
     const [guardianKey, setGuardianKey] = useState("");
     const [collectorStartDate, setCollectorStartDate] = useState("");
     const [collectorEndDate, setCollectorEndDate] = useState("");
+
+    // =========================================================================
+    // Floating Window Engine: Drag, 8-Way Resize, Minimize, Compact & Maximize
+    // =========================================================================
+    const MIN_WIN_W = 580;
+    const MIN_WIN_H = 360;
+
+    const computeDefaultRect = () => {
+      const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
+      const vh = typeof window !== "undefined" ? window.innerHeight : 900;
+      const w = Math.max(MIN_WIN_W, Math.min(1300, Math.round(vw * 0.94)));
+      const h = Math.max(MIN_WIN_H, Math.min(860, Math.round(vh * 0.9)));
+      return {
+        x: Math.max(10, Math.round((vw - w) / 2)),
+        y: Math.max(10, Math.round((vh - h) / 2)),
+        w,
+        h,
+      };
+    };
+
+    const clampRect = (r) => {
+      const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
+      const vh = typeof window !== "undefined" ? window.innerHeight : 900;
+      const w = Math.max(MIN_WIN_W, Math.min(r.w, vw - 12));
+      const h = Math.max(MIN_WIN_H, Math.min(r.h, vh - 12));
+      const x = Math.min(vw - 160, Math.max(160 - w, r.x));
+      const y = Math.min(vh - 48, Math.max(0, r.y));
+      return { x, y, w, h };
+    };
+
+    const [winRect, setWinRect] = useState(() => {
+      try {
+        const saved = sessionStorage.getItem("sap_hub_booking_win_rect");
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (parsed && Number.isFinite(parsed.w) && Number.isFinite(parsed.h)) {
+            return clampRect(parsed);
+          }
+        }
+      } catch (_) {}
+      return computeDefaultRect();
+    });
+    const [winMode, setWinMode] = useState("normal"); // 'normal' | 'maximized' | 'minimized'
+    const [sidebarOpen, setSidebarOpen] = useState(true);
+    const [isInteracting, setIsInteracting] = useState(false);
+    const prevNormalRectRef = useRef(null);
+
+    useEffect(() => {
+      if (winMode === "normal") {
+        try {
+          sessionStorage.setItem("sap_hub_booking_win_rect", JSON.stringify(winRect));
+        } catch (_) {}
+      }
+    }, [winRect, winMode]);
+
+    useEffect(() => {
+      const onWinResize = () => {
+        setWinRect((prev) => clampRect(prev));
+      };
+      window.addEventListener("resize", onWinResize);
+      return () => window.removeEventListener("resize", onWinResize);
+    }, []);
+
+    const toggleMaximize = () => {
+      setWinMode((m) => (m === "maximized" ? "normal" : "maximized"));
+    };
+
+    const toggleMinimize = () => {
+      setWinMode((m) => (m === "minimized" ? "normal" : "minimized"));
+    };
+
+    const toggleCompactSplit = () => {
+      const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
+      const vh = typeof window !== "undefined" ? window.innerHeight : 900;
+      const compactW = Math.max(MIN_WIN_W, Math.min(880, Math.round(vw * 0.62)));
+      const compactH = Math.max(MIN_WIN_H, Math.min(640, Math.round(vh * 0.78)));
+      const isAlreadyCompact = winMode === "normal" && Math.abs(winRect.w - compactW) < 40 && Math.abs(winRect.h - compactH) < 40;
+
+      if (isAlreadyCompact && prevNormalRectRef.current) {
+        setWinMode("normal");
+        setWinRect(clampRect(prevNormalRectRef.current));
+        prevNormalRectRef.current = null;
+      } else {
+        if (winMode === "normal") prevNormalRectRef.current = winRect;
+        setWinMode("normal");
+        setWinRect(
+          clampRect({
+            x: Math.max(12, vw - compactW - 18),
+            y: Math.max(54, Math.round((vh - compactH) / 2)),
+            w: compactW,
+            h: compactH,
+          })
+        );
+      }
+    };
+
+    const startHeaderDrag = (e) => {
+      if (e.button !== 0) return;
+      if (e.target && e.target.closest && e.target.closest("button, input, select, a")) return;
+      e.preventDefault();
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      let baseRect = winRect;
+      let currentMode = winMode;
+      let unmaxTriggered = false;
+      setIsInteracting(true);
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+
+        if (currentMode === "maximized") {
+          if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+          if (!unmaxTriggered) {
+            unmaxTriggered = true;
+            currentMode = "normal";
+            const vw = window.innerWidth || 1440;
+            const ratio = Math.min(0.85, Math.max(0.15, ev.clientX / vw));
+            baseRect = {
+              w: winRect.w,
+              h: winRect.h,
+              x: Math.round(ev.clientX - winRect.w * ratio),
+              y: Math.max(0, ev.clientY - 22),
+            };
+            setWinMode("normal");
+          }
+        }
+
+        const vw = window.innerWidth || 1440;
+        const vh = window.innerHeight || 900;
+        const effW = currentMode === "minimized" ? Math.min(480, vw - 20) : baseRect.w;
+        const nextX = Math.min(vw - 140, Math.max(140 - effW, baseRect.x + dx));
+        const nextY = Math.min(vh - 46, Math.max(0, baseRect.y + dy));
+        setWinRect((prev) => ({ ...prev, x: nextX, y: nextY }));
+      };
+
+      const onUp = () => {
+        setIsInteracting(false);
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    };
+
+    const startResize = (dir, e) => {
+      if (e.button !== 0 || winMode !== "normal") return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const orig = { ...winRect };
+      setIsInteracting(true);
+
+      const onMove = (ev) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        const vw = window.innerWidth || 1440;
+        const vh = window.innerHeight || 900;
+
+        let { x, y, w, h } = orig;
+
+        if (dir.includes("e")) {
+          w = Math.max(MIN_WIN_W, Math.min(vw - x - 4, orig.w + dx));
+        }
+        if (dir.includes("s")) {
+          h = Math.max(MIN_WIN_H, Math.min(vh - y - 4, orig.h + dy));
+        }
+        if (dir.includes("w")) {
+          const maxLeftDelta = orig.w - MIN_WIN_W;
+          const clampedDx = Math.min(maxLeftDelta, Math.max(-orig.x, dx));
+          x = orig.x + clampedDx;
+          w = orig.w - clampedDx;
+        }
+        if (dir.includes("n")) {
+          const maxTopDelta = orig.h - MIN_WIN_H;
+          const clampedDy = Math.min(maxTopDelta, Math.max(-orig.y, dy));
+          y = orig.y + clampedDy;
+          h = orig.h - clampedDy;
+        }
+
+        setWinRect({ x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) });
+      };
+
+      const onUp = () => {
+        setIsInteracting(false);
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    };
 
     const handleCloseModal = () => {
       if (bookingBusyId) return;
@@ -260,12 +505,16 @@
 
     function handleCourseChange(val) {
       setCourseSuffix(val);
-      if (val === "EY2" && (!subLevelFilter || subLevelFilter === "Owls")) {
-        setSubLevelFilter("Ducks");
-      } else if (val === "EY3" && (!subLevelFilter || subLevelFilter === "Ducks")) {
-        setSubLevelFilter("Owls");
-      } else if (val === "EY" && (subLevelFilter === "Ducks" || subLevelFilter === "Owls")) {
-        setSubLevelFilter("");
+      if (val === "LTWT") {
+        if (subLevelFilter === "Ducks" || subLevelFilter === "Owls") {
+          setSubLevelFilter("");
+        }
+        if (!eyGroupFilter && model && model.age) {
+          setEyGroupFilter((model.age.academicYears >= 5 || model.age.years >= 5) ? "Owls" : "Ducks");
+        }
+      } else {
+        setEyGroupFilter("");
+        setEyLessonsFilter("");
       }
     }
 
@@ -279,11 +528,18 @@
       const resolved = SAPC.resolveSapCourseForLevel(cObj ? cObj.code : "AGU", targetBookingLvl, model.isAdult) || {};
       const fallbackSuffix = model.isAdult
         ? "BCE"
-        : (model.isEarlyYears
-          ? (model.age && (model.age.academicYears >= 5 || model.age.years >= 5) ? "EY3" : "EY2")
-          : "PP1");
-      setCourseSuffix(resolved.courseSuffix || fallbackSuffix);
-      setSubLevelFilter(resolved.subLevelFilter || (model.isEarlyYears ? (fallbackSuffix === "EY3" ? "Owls" : "Ducks") : ""));
+        : (model.isEarlyYears ? "LTWT" : "PP1");
+      const nextSuffix = String(resolved.courseSuffix || fallbackSuffix).replace(/^EY[1-3]?$/i, "LTWT");
+      setCourseSuffix(nextSuffix);
+      setSubLevelFilter(nextSuffix === "LTWT" ? "" : (resolved.subLevelFilter || ""));
+      if (nextSuffix === "LTWT") {
+        const autoGrp = resolved.eyGroup || (model.age && (model.age.academicYears >= 5 || model.age.years >= 5) ? "Owls" : (model.isEarlyYears ? "Ducks" : ""));
+        setEyGroupFilter(autoGrp);
+        setEyLessonsFilter("");
+      } else {
+        setEyGroupFilter("");
+        setEyLessonsFilter("");
+      }
       if (pricing && String(pricing.adultCourseId || "").toLowerCase() === "bce") {
         const cr = Number(pricing.credits) || 20;
         setEventTypeFilter({ 10: "10L", 20: "20L", 40: "40L", 60: "60L" }[cr] || "");
@@ -320,31 +576,44 @@
     const activeCentre = centres.find((c) => c.key === selectedCentreKey) || centres[0];
     const fullCourseCode = `${activeCentre ? activeCentre.code : "AGU"}-${courseSuffix}`;
 
-    async function fetchSingleBranch(targetCentreKey = selectedCentreKey) {
+    async function fetchSingleBranch(targetCentreKey = selectedCentreKey, forceRefresh = false) {
       if (!studentId || loading) return;
       setMode("single");
       setSelectedCentreKey(targetCentreKey);
+      const cObj = centres.find((c) => c.key === targetCentreKey) || centres[0];
+      const targetCourseCode = `${cObj.code}-${courseSuffix}`;
+      const filterSig = `${targetCourseCode}|${year}|${subLevelFilter || ""}|${bookingAction}`;
+      const existingBranch = branchResultsMap[cObj.key];
+      if (!forceRefresh && existingBranch && existingBranch._filterSig === filterSig && Array.isArray(existingBranch.classes) && existingBranch.classes.length > 0) {
+        setClassesList(existingBranch.classes);
+        setIsFromCache(true);
+        setErrorMsg("");
+        setSearched(true);
+        return;
+      }
       setClassesList([]);
       setSelectedTerms([]);
       setLoading(true);
+      setIsFromCache(false);
       setErrorMsg("");
       setBookingResult(null);
       setSearched(true);
-      const cObj = centres.find((c) => c.key === targetCentreKey) || centres[0];
       try {
         const res = await Svc.searchAvailableClasses({
           studentId,
           centreKey: targetCentreKey,
-          courseCode: `${cObj.code}-${courseSuffix}`,
+          courseCode: targetCourseCode,
           year,
           eventType: "", // BCE packages filtered client-side by class name
           subLevelFilter,
           bookingAction,
+          forceRefresh,
           onStep: (msg) => setStepMsg(msg),
         });
-        const list = (res.classes || []).map((c) => ({ ...c, _centreKey: cObj.key, _centreName: cleanName(cObj.shortName), _courseCode: `${cObj.code}-${courseSuffix}` }));
+        const list = (res.classes || []).map((c) => ({ ...c, _centreKey: cObj.key, _centreName: cleanName(cObj.shortName), _courseCode: targetCourseCode }));
         setClassesList(list);
-        setBranchResultsMap((prev) => ({ ...prev, [cObj.key]: { classes: list } }));
+        setIsFromCache(Boolean(res.fromCache));
+        setBranchResultsMap((prev) => ({ ...prev, [cObj.key]: { classes: list, _filterSig: filterSig } }));
       } catch (err) {
         setErrorMsg(err.message || "Could not load schedules from SAP.");
       } finally {
@@ -520,10 +789,61 @@
     const termListMax = Math.max(11, maxFoundTerm);
     const termList = Array.from({ length: termListMax }, (_, i) => i + 1);
 
-    // Filter classes matching the package if BCE for term counting
+    // Early Years (LTWT) smart group & lesson count discovery from live SAP rows
+    const isEyCourse = courseSuffix === "LTWT" || /^EY[1-3]?$/i.test(courseSuffix);
+    const anyHasEyGroupTag = isEyCourse && classesList.some((c) => matchEyGroup(c, "Ducks") || matchEyGroup(c, "Owls"));
+    const eyDucksCount = isEyCourse ? classesList.filter((c) => matchEyGroup(c, "Ducks")).length : 0;
+    const eyOwlsCount = isEyCourse ? classesList.filter((c) => matchEyGroup(c, "Owls")).length : 0;
+
+    const eyBaseClasses = isEyCourse && eyGroupFilter && anyHasEyGroupTag
+      ? classesList.filter((c) => matchEyGroup(c, eyGroupFilter))
+      : classesList;
+
+    const eyLessonOptions = React.useMemo(() => {
+      if (!isEyCourse) return [];
+      const opts = [];
+      const seen = new Set();
+      // 1. Discover actual lesson counts & event types returned in SAP rows
+      eyBaseClasses.forEach((c) => {
+        const sig = getEyLessonSignature(c);
+        if (sig.num) {
+          const val = `${sig.num}L`;
+          if (!seen.has(val)) {
+            seen.add(val);
+            const preset = EY_LESSON_PRESETS.find((p) => p.num === sig.num);
+            const cnt = eyBaseClasses.filter((x) => matchEyLessonFilter(x, val)).length;
+            opts.push({ value: val, label: `${preset ? preset.label : `${sig.num} Lessons`} (${cnt})` });
+          }
+        } else if (sig.rawEvent) {
+          const val = `EVT:${sig.rawEvent}`;
+          if (!seen.has(val)) {
+            seen.add(val);
+            const cnt = eyBaseClasses.filter((x) => matchEyLessonFilter(x, val)).length;
+            opts.push({ value: val, label: `${sig.rawEvent} (${cnt})` });
+          }
+        }
+      });
+      // 2. Append standard Early Years presets so agent always sees familiar lesson options
+      EY_LESSON_PRESETS.forEach((p) => {
+        if (!seen.has(p.value)) {
+          seen.add(p.value);
+          opts.push({ value: p.value, label: p.label });
+        }
+      });
+      return opts;
+    }, [isEyCourse, eyBaseClasses]);
+
+    const anyHasEyLessonTag = isEyCourse && eyBaseClasses.some((c) => {
+      const sig = getEyLessonSignature(c);
+      return Boolean(sig.num || sig.rawEvent);
+    });
+
+    // Filter classes matching the package if BCE or Early Years for term counting
     const classesForTerms = courseSuffix === "BCE" && eventTypeFilter
       ? classesList.filter((c) => matchBcePackage(c, eventTypeFilter))
-      : classesList;
+      : isEyCourse
+        ? eyBaseClasses.filter((c) => !eyLessonsFilter || !anyHasEyLessonTag || matchEyLessonFilter(c, eyLessonsFilter))
+        : classesList;
 
     const termCounts = {};
     classesForTerms.forEach((c) => {
@@ -537,6 +857,14 @@
       .filter((c) => {
         if (courseSuffix === "BCE" && eventTypeFilter && !matchBcePackage(c, eventTypeFilter)) {
           return false;
+        }
+        if (isEyCourse) {
+          if (eyGroupFilter && anyHasEyGroupTag && !matchEyGroup(c, eyGroupFilter)) {
+            return false;
+          }
+          if (eyLessonsFilter && anyHasEyLessonTag && !matchEyLessonFilter(c, eyLessonsFilter)) {
+            return false;
+          }
         }
         if (selectedTerms.length > 0) {
           const tn = getTermNum(c);
@@ -626,37 +954,131 @@
 
     const label = (t) => html`<div className="label !text-[10.5px] mb-1 font-semibold text-slate-500">${t}</div>`;
 
-    return html`<div className="fixed inset-0 z-50 flex items-center justify-center p-3" style=${{ background: "rgba(15,23,42,0.55)" }}
-        onMouseDown=${(e) => { if (e.target === e.currentTarget && !bookingBusyId) handleCloseModal(); }}>
-      <div className="bg-white rounded-[12px] shadow-2xl flex flex-col overflow-hidden" style=${{ width: "min(1320px, 97vw)", height: "min(880px, 94vh)" }}>
+    const windowStyle =
+      winMode === "maximized"
+        ? {
+            left: "6px",
+            top: "6px",
+            width: "calc(100vw - 12px)",
+            height: "calc(100vh - 12px)",
+            borderRadius: "10px",
+          }
+        : winMode === "minimized"
+          ? {
+              left: `${Math.max(8, Math.min((typeof window !== "undefined" ? window.innerWidth : 1440) - 320, winRect.x))}px`,
+              top: `${Math.max(8, Math.min((typeof window !== "undefined" ? window.innerHeight : 900) - 58, winRect.y))}px`,
+              width: "min(520px, calc(100vw - 20px))",
+              height: "50px",
+              borderRadius: "12px",
+            }
+          : {
+              left: `${winRect.x}px`,
+              top: `${winRect.y}px`,
+              width: `${winRect.w}px`,
+              height: `${winRect.h}px`,
+              borderRadius: "12px",
+            };
 
-        <!-- Header -->
-        <div className="px-4 py-2 flex items-center justify-between shrink-0" style=${{ background: "var(--bc-navy)", color: "#fff" }}>
+    return html`<div
+        className=${`fixed inset-0 z-50 pointer-events-none ${isInteracting ? "select-none" : ""}`}
+      >
+      <div
+        className="pointer-events-auto fixed bg-white flex flex-col overflow-hidden ring-1 ring-slate-900/20"
+        style=${{
+          ...windowStyle,
+          boxShadow: "0 24px 64px -12px rgba(15, 23, 42, 0.42), 0 8px 24px -6px rgba(15, 23, 42, 0.22)",
+          transition: isInteracting ? "none" : "box-shadow 0.15s ease",
+        }}
+      >
+
+        <!-- Draggable Window Header -->
+        <div
+          onMouseDown=${startHeaderDrag}
+          onDoubleClick=${toggleMaximize}
+          className="px-3.5 py-2 flex items-center justify-between shrink-0 cursor-move select-none"
+          style=${{ background: "var(--bc-navy)", color: "#fff", minHeight: "50px" }}
+          title="Drag to move window · Double-click to maximize/restore"
+        >
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-lg bg-white/15 grid place-items-center shrink-0"><${Icon} name="calendar" size=${16} /></div>
+            <div className="w-8 h-8 rounded-lg bg-white/15 grid place-items-center shrink-0">
+              <${Icon} name="calendar" size=${16} />
+            </div>
             <div className="min-w-0">
-              <div className="font-semibold text-[14px] flex items-center gap-2 flex-wrap">
-                <span>Course Schedules & Registration</span>
+              <div className="font-semibold text-[13.5px] flex items-center gap-2 flex-wrap leading-tight">
+                <span className="truncate">${winMode === "minimized" && profile ? SAPC.formatStudentName(profile.fullName) : "Course Schedules & Registration"}</span>
                 <span className="text-[10px] px-1.5 py-0.2 rounded bg-white/15 font-mono">SAP Live</span>
-                ${model && model.progression && model.progression.recommendedLevelToBook && html`
+                ${cartClasses.length > 0 && winMode === "minimized" && html`
+                  <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500 text-white font-bold">
+                    ${cartClasses.length} in Cart
+                  </span>
+                `}
+                ${winMode !== "minimized" && model && model.progression && model.progression.recommendedLevelToBook && html`
                   <span className="text-[10.5px] px-2 py-0.5 rounded-full bg-emerald-400/20 border border-emerald-300/40 text-emerald-100 font-bold">
                     ${model.progression.isUpgradeReadyNow ? "★ Upgraded → " : "Next Booking: "}${model.progression.recommendedLevelToBook}${model.progression.recommendedTermToBook ? ` (${model.progression.recommendedTermToBook})` : ""}
                   </span>
                 `}
               </div>
-              <div className="text-[11.5px] text-blue-100 truncate">
-                ${profile ? `${SAPC.formatStudentName(profile.fullName)} · ID ${studentId}` : "No student selected"}
-                ${model && model.level ? ` · Recommended level: ${model.level}` : ""}
-                ${model && model.centre ? ` · Centre: ${model.centre}` : ""}
-              </div>
+              ${winMode !== "minimized" && html`
+                <div className="text-[11.5px] text-blue-100 truncate mt-0.5">
+                  ${profile ? `${SAPC.formatStudentName(profile.fullName)} · ID ${studentId}` : "No student selected"}
+                  ${model && model.level ? ` · Recommended level: ${model.level}` : ""}
+                  ${model && model.centre ? ` · Centre: ${model.centre}` : ""}
+                </div>
+              `}
             </div>
           </div>
-          <button type="button" onClick=${handleCloseModal} disabled=${!!bookingBusyId} className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 grid place-items-center" title="Close (Esc)">
-            <${Icon} name="x" size=${15} />
-          </button>
+
+          <!-- Window Action Buttons: Minimize, Compact Side View, Maximize/Restore, Close -->
+          <div className="flex items-center gap-1 shrink-0 ml-2">
+            <button
+              type="button"
+              onClick=${toggleMinimize}
+              className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/25 grid place-items-center transition-colors cursor-pointer"
+              title=${winMode === "minimized" ? "استعادة النافذة (Expand)" : "تصغير كشريط عائم لرؤية الخلفية (Minimize)"}
+            >
+              ${winMode === "minimized"
+                ? html`<${Icon} name="chevUp" size=${14} />`
+                : html`<span className="block w-3 h-[2px] bg-white rounded-full translate-y-[2px]"></span>`}
+            </button>
+            <button
+              type="button"
+              onClick=${toggleCompactSplit}
+              className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/25 grid place-items-center transition-colors cursor-pointer"
+              title="حجم مدمج جانبي لرؤية بيانات الطالب مع المواعيد (Compact Side Window)"
+            >
+              <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7">
+                <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
+                <line x1="7" y1="2.5" x2="7" y2="13.5" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              onClick=${toggleMaximize}
+              className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/25 grid place-items-center transition-colors cursor-pointer"
+              title=${winMode === "maximized" ? "استعادة الحجم الحر (Restore)" : "تكبير لملء الشاشة (Maximize)"}
+            >
+              ${winMode === "maximized"
+                ? html`<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7">
+                    <rect x="4.5" y="2" width="9.5" height="9.5" rx="1.5" />
+                    <path d="M2 5.5v7A1.5 1.5 0 0 0 3.5 14h7" />
+                  </svg>`
+                : html`<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7">
+                    <rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2" />
+                  </svg>`}
+            </button>
+            <button
+              type="button"
+              onClick=${handleCloseModal}
+              disabled=${!!bookingBusyId}
+              className="w-7 h-7 rounded-lg bg-white/10 hover:bg-red-500/90 grid place-items-center transition-colors cursor-pointer"
+              title="إغلاق (Close / Esc)"
+            >
+              <${Icon} name="x" size=${15} />
+            </button>
+          </div>
         </div>
 
-        ${!profile ? html`
+        ${winMode === "minimized" ? null : !profile ? html`
           <div className="flex-1 grid place-items-center text-center muted p-8">
             <div className="space-y-2 max-w-[340px]">
               <${Icon} name="search" size=${28} className="mx-auto" />
@@ -667,8 +1089,9 @@
         ` : html`
           <div className="flex-1 min-h-0 flex">
 
-            <!-- Left: filters (compact 260px) -->
-            <div className="w-[260px] shrink-0 border-r p-3 space-y-3 overflow-auto scroll-thin bg-slate-50" style=${{ borderColor: "var(--line)" }}>
+            <!-- Left: filters (collapsible 255px) -->
+            ${sidebarOpen && html`
+            <div className="w-[255px] shrink-0 border-r p-3 space-y-3 overflow-auto scroll-thin bg-slate-50" style=${{ borderColor: "var(--line)" }}>
               <div>
                 ${label("Booking type")}
                 <div className="grid grid-cols-2 gap-1">
@@ -718,6 +1141,41 @@
                 </select>
               </div>`}
 
+              ${isEyCourse && html`
+                <div>
+                  ${label("Early Years Group (Ducks / Owls)")}
+                  <div className="grid grid-cols-3 gap-1">
+                    ${EY_GROUP_OPTIONS.map((g) => {
+                      const active = eyGroupFilter === g.value;
+                      const cnt = g.value === "Ducks" ? eyDucksCount : g.value === "Owls" ? eyOwlsCount : classesList.length;
+                      const shortLbl = g.value || "All";
+                      return html`<button
+                        key=${g.value || "ALL"}
+                        type="button"
+                        onClick=${() => setEyGroupFilter(g.value)}
+                        className=${`px-1.5 py-1 rounded-[6px] text-[11px] border font-semibold transition-all flex items-center justify-center gap-1 ${
+                          active
+                            ? "bg-blue-600 text-white border-blue-600 shadow-2xs"
+                            : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+                        }`}
+                      >
+                        <span>${shortLbl}</span>
+                        ${classesList.length > 0 && (g.value === "" || anyHasEyGroupTag) && html`
+                          <span className=${`text-[9.5px] px-1 rounded-full font-mono ${active ? "bg-white/25 text-white" : "bg-slate-100 text-slate-600"}`}>${cnt}</span>
+                        `}
+                      </button>`;
+                    })}
+                  </div>
+                </div>
+                <div>
+                  ${label("Number of Lessons (عدد المحاضرات)")}
+                  <select className="input !h-7 text-[11.5px]" value=${eyLessonsFilter} onChange=${(e) => setEyLessonsFilter(e.target.value)}>
+                    <option value="">All Lesson Counts (كل المحاضرات)</option>
+                    ${eyLessonOptions.map((o) => html`<option key=${o.value} value=${o.value}>${o.label}</option>`)}
+                  </select>
+                </div>
+              `}
+
               <div className="grid grid-cols-[1fr_80px] gap-1.5">
                 <div>
                   ${label("Class description filter")}
@@ -729,22 +1187,43 @@
                 </div>
               </div>
 
-              <button type="button" disabled=${loading} onClick=${() => fetchSingleBranch(selectedCentreKey)} className="btn btn-primary w-full justify-center !h-8 font-semibold text-[12px]">
-                <${Icon} name=${loading ? "refresh" : "search"} size=${14} className=${loading ? "animate-spin" : ""} />
-                ${loading ? "Searching…" : `Search ${activeCentre ? cleanName(activeCentre.shortName) : ""}`}
-              </button>
+              <div className="flex gap-1.5">
+                <button type="button" disabled=${loading} onClick=${() => fetchSingleBranch(selectedCentreKey, false)} className="btn btn-primary flex-1 justify-center !h-8 font-semibold text-[12px]">
+                  <${Icon} name=${loading ? "refresh" : "search"} size=${14} className=${loading ? "animate-spin" : ""} />
+                  ${loading ? "Searching…" : `Search ${activeCentre ? cleanName(activeCentre.shortName) : ""}`}
+                </button>
+                <button
+                  type="button"
+                  disabled=${loading}
+                  onClick=${() => fetchSingleBranch(selectedCentreKey, true)}
+                  className="btn !h-8 !px-2.5 text-slate-600 hover:text-blue-700"
+                  title="Force live refresh from SAP (bypass 3-min cache)"
+                >
+                  <${Icon} name="refresh" size=${13} />
+                </button>
+              </div>
 
               <div className="text-[10.5px] muted leading-relaxed flex gap-1.5 pt-1">
                 <${Icon} name="info" size=${12} className="mt-0.5 shrink-0" />
                 <span>Classes loaded live from SAP registration (ZHER_WA_REGISTRATION).</span>
               </div>
             </div>
+            `}
 
             <!-- Right: results -->
             <div className="flex-1 min-w-0 flex flex-col">
               <!-- Top Toolbar (compact) -->
               <div className="px-3 py-2 border-b flex items-center gap-2 flex-wrap" style=${{ borderColor: "var(--line)" }}>
-                <div className="relative flex-1 min-w-[180px]">
+                <button
+                  type="button"
+                  onClick=${() => setSidebarOpen((v) => !v)}
+                  className=${`btn !h-7 !px-2 text-[11px] font-semibold shrink-0 ${!sidebarOpen ? "btn-primary" : ""}`}
+                  title=${sidebarOpen ? "Hide left filters panel for more table space" : "Show left filters & branches panel"}
+                >
+                  <${Icon} name="sliders" size=${12} />
+                  <span>${sidebarOpen ? "Hide Filters" : "Filters"}</span>
+                </button>
+                <div className="relative flex-1 min-w-[150px]">
                   <span className="absolute left-2.5 top-1/2 -translate-y-1/2 muted"><${Icon} name="search" size=${13} /></span>
                   <input className="input !h-7 pl-7 text-[11.5px]" placeholder="Quick filter by days, time, branch, level…"
                     value=${quickFilter} onChange=${(e) => setQuickFilter(e.target.value)} />
@@ -792,9 +1271,9 @@
                   <input type="checkbox" className="accent-[#0b4fd1]" checked=${onlyAvailable} onChange=${(e) => setOnlyAvailable(e.target.checked)} />
                   Available only
                 </label>
-                <span className="text-[11px] muted whitespace-nowrap ml-auto">
-                  <b>${filtered.length}</b> ${filtered.length === 1 ? "class" : "classes"}
-                  ${classesList.length !== filtered.length ? ` (of ${classesList.length})` : ""}
+                <span className="text-[11px] muted whitespace-nowrap ml-auto flex items-center gap-1.5">
+                  ${isFromCache && html`<span className="pill pill-green !text-[9.5px] !py-0 !px-1.5" title="Served instantly from 3-minute schedule cache">⚡ Cached</span>`}
+                  <span><b>${filtered.length}</b> ${filtered.length === 1 ? "class" : "classes"}${classesList.length !== filtered.length ? ` (of ${classesList.length})` : ""}</span>
                 </span>
               </div>
 
@@ -1081,13 +1560,36 @@
             </div>
           </div>
         `}
+
+        <!-- 8-Direction Resize Handles (active in normal floating mode) -->
+        ${winMode === "normal" && html`
+          <div>
+            <div onMouseDown=${(e) => startResize("n", e)} className="absolute top-0 left-3 right-3 h-[5px] cursor-ns-resize z-30" />
+            <div onMouseDown=${(e) => startResize("s", e)} className="absolute bottom-0 left-3 right-3 h-[6px] cursor-ns-resize z-30" />
+            <div onMouseDown=${(e) => startResize("w", e)} className="absolute left-0 top-3 bottom-3 w-[6px] cursor-ew-resize z-30" />
+            <div onMouseDown=${(e) => startResize("e", e)} className="absolute right-0 top-3 bottom-3 w-[6px] cursor-ew-resize z-30" />
+            <div onMouseDown=${(e) => startResize("nw", e)} className="absolute top-0 left-0 w-3.5 h-3.5 cursor-nwse-resize z-40" />
+            <div onMouseDown=${(e) => startResize("ne", e)} className="absolute top-0 right-0 w-3.5 h-3.5 cursor-nesw-resize z-40" />
+            <div onMouseDown=${(e) => startResize("sw", e)} className="absolute bottom-0 left-0 w-3.5 h-3.5 cursor-nesw-resize z-40" />
+            <div
+              onMouseDown=${(e) => startResize("se", e)}
+              className="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize z-40 grid place-items-center text-slate-400 hover:text-blue-600"
+              title="اسحب لتكبير أو تصغير النافذة (Drag to resize)"
+            >
+              <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6">
+                <line x1="11" y1="3" x2="3" y2="11" />
+                <line x1="11" y1="7" x2="7" y2="11" />
+              </svg>
+            </div>
+          </div>
+        `}
       </div>
 
       ${confirmClasses && confirmClasses.length > 0 && (() => {
         const confirmGroups = (Svc && Svc.groupClassesForBooking) ? Svc.groupClassesForBooking(confirmClasses, selectedCentreKey) : [];
         const isMultiGroup = confirmGroups.length > 1;
         return html`
-        <div className="fixed inset-0 z-[60] grid place-items-center" style=${{ background: "rgba(15,23,42,0.35)" }}>
+        <div className="pointer-events-auto fixed inset-0 z-[60] grid place-items-center" style=${{ background: "rgba(15,23,42,0.35)" }}>
           <div className="bg-white rounded-[12px] shadow-2xl p-5 w-[520px] max-w-[95vw] space-y-3">
             <div className="font-semibold text-[15px] flex items-center justify-between gap-2">
               <span className="flex items-center gap-2">
@@ -1178,7 +1680,7 @@
       })()}
 
       ${bookingResult && bookingResult.ok && html`
-        <div className="fixed inset-0 z-[70] grid place-items-center" style=${{ background: "rgba(15,23,42,0.55)", backdropFilter: "blur(2px)" }}>
+        <div className="pointer-events-auto fixed inset-0 z-[70] grid place-items-center" style=${{ background: "rgba(15,23,42,0.55)", backdropFilter: "blur(2px)" }}>
           <div className="bg-white rounded-[16px] shadow-2xl p-6 w-[540px] max-w-[95vw] space-y-4 border border-emerald-100 modal-pop">
             <div className="flex items-start gap-3.5">
               <div className="w-12 h-12 rounded-full bg-emerald-100 text-emerald-600 grid place-items-center shrink-0 shadow-inner">
@@ -1280,7 +1782,7 @@
         const aff = resolveAffectedClassForResult(bookingResult);
         const canRemoveFromCart = aff && aff.item && cartClasses.length > 1 && isInCart(aff.item);
         return html`
-        <div className="fixed inset-0 z-[70] grid place-items-center" style=${{ background: "rgba(15,23,42,0.55)", backdropFilter: "blur(2px)" }}>
+        <div className="pointer-events-auto fixed inset-0 z-[70] grid place-items-center" style=${{ background: "rgba(15,23,42,0.55)", backdropFilter: "blur(2px)" }}>
           <div className="bg-white rounded-[16px] shadow-2xl p-6 w-[540px] max-w-[95vw] space-y-4 border border-red-200 modal-pop">
             <div className="flex items-start gap-3.5">
               <div className="w-12 h-12 rounded-full bg-red-100 text-red-600 grid place-items-center shrink-0 shadow-inner">

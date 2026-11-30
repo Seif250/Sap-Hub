@@ -362,6 +362,7 @@
     const [testError, setTestError] = useState("");
     const [testStep, setTestStep] = useState("");
     const [testSuccess, setTestSuccess] = useState(false);
+    const [simNote, setSimNote] = useState("");
     const [modalTab, setModalTab] = useState("autosync"); // 'autosync' | 'manual'
 
     const parsed = SAPC.parsePastedAuth(val);
@@ -369,6 +370,7 @@
 
     async function handleSaveAndTest() {
       setTestError("");
+      setSimNote("");
       setTestSuccess(false);
 
       if (!val.trim()) {
@@ -394,6 +396,7 @@
 
     async function handleCheckAutoSync() {
       setTestError("");
+      setSimNote("");
       setTestSuccess(false);
       setTesting(true);
       setTestStep("Checking for cookies synced from Extension...");
@@ -414,6 +417,15 @@
         setTesting(false);
         setTestStep("");
       }
+    }
+
+    function handleSimulateEmptyCookie() {
+      setVal("");
+      Svc.setCookie("");
+      if (Svc.reset) Svc.reset();
+      setTestSuccess(false);
+      setTestError("Simulated NO_COOKIE state inside sap-hub (localStorage.sap_hub_cookie cleared; browser SAP tab cookies remain untouched).");
+      setSimNote("You can now click 'Verify Auto-Sync Connection' to test re-syncing, or close Settings and run a search to inspect how sap-hub handles a missing cookie.");
     }
 
     return html`<div className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm grid place-items-center z-50 p-4" onClick=${onClose}>
@@ -519,14 +531,25 @@
           <${Icon} name="alert" size=${16} className="shrink-0 mt-0.5" />
           <div className="flex-1">
             <b>Connection Failed: </b>${testError}
-            <div className="mt-1 opacity-90 text-[11px]">If you see 403 Forbidden, the cookies have expired — refresh the SAP page and copy a new fetch request.</div>
+            <div className="mt-1 opacity-90 text-[11px]">${simNote || "If you see 403 Forbidden, the cookies have expired — refresh the SAP page and copy a new fetch request."}</div>
           </div>
         </div>`}
 
-        <div className="flex items-center justify-between mt-4 pt-3 border-t" style=${{ borderColor: "var(--line)" }}>
-          <button className="btn" type="button" onClick=${() => { setVal(""); Svc.setCookie(""); onSaved(null); }} disabled=${testing}>
-            Clear Search
-          </button>
+        <div className="flex items-center justify-between gap-2 mt-4 pt-3 border-t flex-wrap" style=${{ borderColor: "var(--line)" }}>
+          <div className="flex items-center gap-2">
+            <button className="btn" type="button" onClick=${() => { setVal(""); Svc.setCookie(""); onSaved(null); }} disabled=${testing}>
+              Clear Saved Cookie
+            </button>
+            <button
+              className="btn !border-amber-300 !text-amber-800 hover:!bg-amber-50"
+              type="button"
+              onClick=${handleSimulateEmptyCookie}
+              disabled=${testing}
+              title="Clears only sap_hub_cookie in localStorage so you can safely test disconnected/NO_COOKIE behavior without touching SAP tab cookies"
+            >
+              Test Empty Cookie
+            </button>
+          </div>
           <div className="flex gap-2">
             <button className="btn" type="button" onClick=${onClose} disabled=${testing}>Cancel</button>
             ${modalTab === "autosync" ? html`
@@ -639,6 +662,7 @@
     const ch = det.changeData || {};
     const it = det.itemTotal || {};
     const po = det.paymentOptions || {};
+    const pt = det.placementTest || {};
     const services = det.services || [];
     const regs = (liveData && liveData.registrations) || [];
     const totalCurrency = it.currency || (services[0] && services[0].currency) || "EGP";
@@ -657,16 +681,21 @@
     const rawClass = pickUntruncatedClass(booking.className, cd.className, matched.className, booking.courseDescription);
     const displayClass = fmtClsTime(rawClass);
     const schedInfo = (SAPC && SAPC.parseClassScheduleInfo) ? SAPC.parseClassScheduleInfo(rawClass, booking.session || "") : {};
-    const exactTimeRange = use12Hour ? schedInfo.timeRange12h : schedInfo.timeRange24h;
+    const ptDate = cleanVal(pt.date) || "";
+    const ptTimeSlotRaw = cleanVal(pt.timeSlot) || cleanVal(booking.appointmentTimeSlot) || "";
+    const ptTimeSlotFormatted = ptTimeSlotRaw ? fmtClsTime(ptTimeSlotRaw) : "";
+    const ptAttendanceStatus = cleanVal(pt.attendanceStatus) || cleanVal(booking.attendanceStatus) || "";
+    const exactTimeRange = (use12Hour ? schedInfo.timeRange12h : schedInfo.timeRange24h) || ptTimeSlotFormatted;
     const exactDays = schedInfo.daysText || "";
     const exactScheduleSummary = [exactDays, exactTimeRange].filter(Boolean).join(" · ");
 
-    const liveBegin = cleanVal(cd.begin) || cleanVal(matched.startDate) || "";
-    const liveEnd = cleanVal(cd.end) || cleanVal(matched.endDate) || "";
+    const liveBegin = ptDate || cleanVal(cd.begin) || cleanVal(matched.startDate) || "";
+    const liveEnd = ptDate || cleanVal(cd.end) || cleanVal(matched.endDate) || "";
     const isCatalogPeriod = Boolean(dates.isAnnualPeriod || /permanent\s*offer/i.test(dates.sessionName || booking.session || ""));
     const hasExactDates = Boolean(liveBegin || booking.actualStartDate || !isCatalogPeriod);
     const displayBegin = liveBegin || cleanVal(booking.actualStartDate) || (hasExactDates ? dates.start : "") || "";
     const displayEnd = liveEnd || cleanVal(booking.actualEndDate) || (hasExactDates ? dates.end : "") || "";
+    const isSameDayAppointment = Boolean(displayBegin && (!displayEnd || displayBegin === displayEnd) && (ptDate || ptTimeSlotFormatted || /consult|placement/i.test(`${rawClass} ${displayCourse}`)));
     const displayCancDate = cleanVal(cd.cancDate) || "";
     const displayReason = cleanVal(cd.reason) || "";
 
@@ -762,10 +791,12 @@
             <div className="rounded-[10px] bg-gradient-to-r from-blue-50/90 to-indigo-50/70 border border-blue-200 px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-[10.5px] font-bold uppercase tracking-wider text-blue-800 bg-blue-100/90 px-2 py-0.5 rounded">
-                  Class Schedule (${use12Hour ? "12h" : "24h"})
+                  ${isSameDayAppointment ? `Appointment (${use12Hour ? "12h" : "24h"})` : `Class Schedule (${use12Hour ? "12h" : "24h"})`}
                 </span>
                 <span className="text-[13.5px] font-bold text-slate-900 select-text">
-                  ${exactScheduleSummary || displayClass}
+                  ${isSameDayAppointment && displayBegin
+                    ? `${fmtDate(displayBegin)}${ptTimeSlotFormatted ? ` · ${ptTimeSlotFormatted}` : ""}`
+                    : (exactScheduleSummary || displayClass)}
                 </span>
                 ${schedInfo.termText && html`<span className="pill pill-amber !text-[10.5px] font-bold font-mono">${schedInfo.termText}</span>`}
                 ${booking.bookingDate && html`
@@ -777,7 +808,9 @@
               <div className="text-right">
                 <div className="text-[12.5px] font-mono font-bold text-blue-950 num whitespace-nowrap">
                   ${displayBegin || displayEnd
-                    ? `${displayBegin ? fmtDate(displayBegin) : "—"} → ${displayEnd ? fmtDate(displayEnd) : "—"}`
+                    ? (isSameDayAppointment && displayBegin === displayEnd
+                        ? `${fmtDate(displayBegin)}${ptTimeSlotFormatted ? ` (${ptTimeSlotFormatted})` : ""}`
+                        : `${displayBegin ? fmtDate(displayBegin) : "—"} → ${displayEnd ? fmtDate(displayEnd) : "—"}`)
                     : "Attendance dates pending SAP"}
                 </div>
                 ${!hasExactDates && !loading && html`
@@ -785,6 +818,26 @@
                     Catalog Period: ${dates.start ? fmtDate(dates.start) : "—"} → ${dates.end ? fmtDate(dates.end) : "—"} (click Refresh SAP for exact attendance dates)
                   </div>
                 `}
+              </div>
+            </div>
+          `}
+
+          <!-- Placement Test / Consultation Appointment Slot (SAP Placement test section) -->
+          ${(ptDate || ptTimeSlotFormatted || ptAttendanceStatus) && html`
+            <div className="rounded-[10px] border border-emerald-200 bg-emerald-50/55 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="font-bold text-[13px] flex items-center gap-1.5 text-emerald-950">
+                  <${Icon} name="clock" size=${15} className="text-emerald-700" />
+                  <span>Placement Test / Consultation Appointment</span>
+                </div>
+                ${ptTimeSlotFormatted && html`
+                  <span className="pill pill-blue !text-[11px] font-bold font-mono">${ptTimeSlotFormatted}</span>
+                `}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                ${fieldRow("Appointment Date", (ptDate || displayBegin) ? fmtDate(ptDate || displayBegin) : "—", true, "text-emerald-950")}
+                ${fieldRow(`Time Slot (${use12Hour ? "12h" : "24h"})`, ptTimeSlotFormatted || "—", true, "text-[#092b57]")}
+                ${fieldRow("Attendance Status", ptAttendanceStatus || "Not specified")}
               </div>
             </div>
           `}

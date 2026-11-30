@@ -245,34 +245,211 @@
     return `PopupWindow_Close~E002Id~E004${popupId}~E003~E002ResponseData~E004delta~E005ClientAction~E004submit~E003~E002~E003~E001Form_Request~E002Id~E004sap.client.SsrClient.form~E005Async~E004false~E005FocusInfo~E004~0040~007B~0022sFocussedId~0022~003A~0022${popupId}-close~0022~002C~0022sSubControlHandle~0022~003A~0022close~0022~007D~E005Hash~E004~E005DomChanged~E004false~E005IsDirty~E004false~E003~E002ResponseData~E004delta~E003~E002~E003`;
   }
 
-  /** Finds the Notes table, each note's title cell and the "Display note" button in the Notes-panel response. */
-  function findNoteControls(rawXml) {
-    const raw = String(rawXml || "");
-    const tableM = raw.match(/id="(WD[0-9A-F]+)"\s+ct="ST"\s+lsdata='\{"0":"Notes"/i);
-    const btnM = raw.match(/id="(WD[0-9A-F]+)"\s+ct="B"\s+lsdata='\{"0":"Display(?:&#x20;|\s)note"/i);
-    const rows = [];
-    const cellRe = /<td id="(WD[0-9A-F]+)"[^>]*subct="STC"[^>]*\scc="(\d+)"[^>]*>\s*<span id="[^"]+-r"[^>]*>\s*<span id="(WD[0-9A-F]+)" ct="TV"[^>]*TDTITLE_E[^>]*>([^<]*)</gi;
-    let m;
-    while ((m = cellRe.exec(raw)) !== null) {
-      if (rows.some((r) => r.cellId === m[1])) continue;
-      rows.push({ cellId: m[1], colIndex: Number(m[2]), focusId: m[3], title: cleanSapCellText(decodeHtmlEntities(m[4])), rowIndex: rows.length + 1 });
+  function extractSapInputDisplayText(el) {
+    if (!el) return "";
+    if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
+      const direct = cleanSapCellText(el.value || (el.getAttribute && el.getAttribute("value")) || "");
+      if (direct) return direct;
+      const ls = (el.getAttribute && el.getAttribute("lsdata")) || "";
+      if (ls) {
+        for (const k of ["4", "5", "value", "1", "0"]) {
+          const m = ls.match(new RegExp(`["']${k}["']\\s*:\\s*["']([^"']+)["']`, "i"));
+          if (m && m[1]) {
+            const cleaned = cleanSapCellText(decodeHtmlEntities(m[1]));
+            if (cleaned && !/^(?:WD[0-9A-F]+|STANDARD|NONE|EDIT|TRUE|FALSE|SPACEBAR|\d+)$/i.test(cleaned)) {
+              return cleaned;
+            }
+          }
+        }
+      }
+      return cleanSapCellText(el.textContent || "");
     }
-    return { tableId: tableM ? tableM[1] : null, displayBtnId: btnM ? btnM[1] : null, rows };
+    const innerInp = el.querySelector && el.querySelector("input, textarea");
+    if (innerInp) {
+      const v = extractSapInputDisplayText(innerInp);
+      if (v) return v;
+    }
+    return cleanSapCellText(el.textContent || "");
+  }
+
+  /** Finds the Notes table, each note's title cell and the "Display note" button in the Notes-panel response. */
+  function findNoteControls(rawXml, vdomRoot) {
+    const unescaped = String(rawXml || "")
+      .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+      .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    const dec = decodeHtmlEntities(unescaped);
+
+    let tableId = null;
+    let displayBtnId = null;
+    const rows = [];
+
+    // 1. Discover Display note button (attribute-order independent)
+    const btnM =
+      dec.match(/<[^>]*\bid="(WD[0-9A-F]+)"[^>]*\bct="B"[^>]*\blsdata='[^']*?["']0["']\s*:\s*["']Display\s+note["']/i) ||
+      dec.match(/<[^>]*\bct="B"[^>]*\bid="(WD[0-9A-F]+)"[^>]*\blsdata='[^']*?["']0["']\s*:\s*["']Display\s+note["']/i) ||
+      dec.match(/<[^>]*\bid="(WD[0-9A-F]+)"[^>]*\btitle="Show\s+marked\s+note"/i) ||
+      dec.match(/<span[^>]*\bid="(WD[0-9A-F]+)-caption"[^>]*>\s*Display\s+note\s*<\/span>/i);
+    if (btnM) displayBtnId = btnM[1];
+
+    // 2. DOM-based Notes table & rows discovery (handles ST, STCS, V_LIST, TDTITLE_E, and any attribute order)
+    const tempDiv = document.createElement("div");
+    tempDiv.innerHTML = dec;
+    const searchRoots = [tempDiv, vdomRoot].filter(Boolean);
+
+    for (const root of searchRoots) {
+      if (!displayBtnId) {
+        const btns = Array.from(root.querySelectorAll('[ct="B"][id^="WD"]'));
+        const foundBtn = btns.find((b) => /Display\s+note|Show\s+marked\s+note/i.test(`${b.textContent || ""} ${b.getAttribute("title") || ""} ${b.getAttribute("lsdata") || ""}`));
+        if (foundBtn) displayBtnId = foundBtn.getAttribute("id");
+      }
+
+      if (rows.length === 0) {
+        // CRITICAL: Only match actual SAP data tables (ct="ST" or ct="STCS" or -mrss-cont-none-content),
+        // NEVER outer MatrixLayout (ct="ML") or ScrollContainer (ct="SC") wrapper tables!
+        const tables = Array.from(
+          root.querySelectorAll('table[ct="ST"][id^="WD"], table[ct="STCS"][id^="WD"], table[id$="-mrss-cont-none-content"]')
+        );
+        for (const tbl of tables) {
+          const tId = tbl.getAttribute("id") || "";
+          if (/-r$|-mrss-hdr/i.test(tId)) continue;
+          const ctAttr = (tbl.getAttribute("ct") || "").toUpperCase();
+          if (ctAttr === "ML" || ctAttr === "SC") continue;
+          const tblHtml = tbl.outerHTML || "";
+          const isNotesTbl =
+            /TDTITLE|NOTE_TITLE|Type\s+of\s+note|Note\s+Title|CREATED_ON/i.test(tblHtml) ||
+            /"[01]"\s*:\s*"Notes"/i.test(tbl.getAttribute("lsdata") || "");
+          if (!isNotesTbl) continue;
+
+          // Exclude the top Holds summary table ("Active hold" / "Status" / "OLC ( 1 )")
+          if (/LOCK_ALL_FG|Active\s+hold/i.test(tblHtml) && !/Note\s+Title|TDTITLE/i.test(tblHtml)) continue;
+
+          const baseTblId = tId.replace(/-mrss-cont-(?:none|left)-content$/i, "");
+          const dataRows = Array.from(tbl.querySelectorAll('tr[rr], tr[id*="-Row-"]')).filter((tr) => {
+            if (tr.querySelector("th, [role='columnheader']")) return false;
+            if (tr.closest("th, thead, [role='columnheader'], td[subct='STC']")) return false;
+            const rr = tr.getAttribute("rr");
+            if (rr !== null && parseInt(rr, 10) < 1) return false;
+            return true;
+          });
+
+          let validRowCounter = 0;
+          dataRows.forEach((tr) => {
+            const directStc = Array.from(tr.querySelectorAll(':scope > td[subct="STC"]'));
+            const tds = directStc.length >= 2 ? directStc : Array.from(tr.children).filter((el) => el.tagName === "TD");
+            if (tds.length < 2) return;
+            const rrAttr = tr.getAttribute("rr");
+            validRowCounter += 1;
+            const rowIndex = rrAttr !== null && parseInt(rrAttr, 10) > 0 ? parseInt(rrAttr, 10) : validRowCounter;
+
+            const cellValues = tds.map((td) => extractSapInputDisplayText(td));
+            const dateTdIdx = cellValues.findIndex((v) => /^\d{2}\.\d{2}\.\d{4}$/.test(v));
+            const createdOn = dateTdIdx >= 0 ? cellValues[dateTdIdx] : "";
+
+            // Locate the Note Title cell (prefer TDTITLE / NOTE_TITLE / cell right before Created On date)
+            let titleTd =
+              tds.find((td) => /TDTITLE|NOTE_TITLE/i.test(td.innerHTML || "")) ||
+              null;
+            if (!titleTd && dateTdIdx >= 1) {
+              titleTd = tds[dateTdIdx - 1];
+            }
+            if (!titleTd && tds.length >= 3) titleTd = tds[2];
+            if (!titleTd) return;
+
+            const cellId = titleTd.getAttribute("id") || "";
+            const titleText = extractSapInputDisplayText(titleTd);
+            if (!cellId || !titleText || /^empty$/i.test(titleText)) return;
+            if (rows.some((r) => r.cellId === cellId)) return;
+
+            const ownerSt = tr.closest('table[ct="ST"][id^="WD"], table[ct="STCS"][id^="WD"]');
+            const exactRowTableId = (ownerSt && ownerSt.getAttribute("id")) || baseTblId;
+
+            const ccAttr = titleTd.getAttribute("cc");
+            const colIndex = ccAttr !== null ? Number(ccAttr) : Math.max(1, tds.indexOf(titleTd));
+            const innerFocus = titleTd.querySelector('[id^="WD"][ct="TV"], input[id^="WD"], span[id^="WD"]:not([id$="-r"])');
+            const focusId = (innerFocus && innerFocus.getAttribute("id")) || cellId;
+
+            if (!tableId) tableId = exactRowTableId;
+            rows.push({
+              tableId: exactRowTableId,
+              cellId,
+              colIndex,
+              focusId,
+              title: titleText,
+              createdOn,
+              dateNum: parseSapDateToNum(createdOn),
+              rowIndex,
+            });
+          });
+
+          if (rows.length > 0 && tableId) break;
+        }
+      }
+    }
+
+    // Sort newest notes first so recent OLC/Advising notes are always read first even if student has many notes
+    rows.sort((a, b) => {
+      const dDiff = (b.dateNum || 0) - (a.dateNum || 0);
+      if (dDiff !== 0) return dDiff;
+      return (b.rowIndex || 0) - (a.rowIndex || 0);
+    });
+
+    return { tableId, displayBtnId, rows };
   }
 
   /** Extracts the note body and popup window id from the "Display note" response. */
   function parseNotePopup(rawXml) {
-    const raw = String(rawXml || "");
-    const popM = raw.match(/id="(WDWL\d+)_POP_CONT"/i);
-    const texts = Array.from(raw.matchAll(/<textarea[^>]*>([^<]*)<\/textarea>/gi))
-      .map((x) => cleanSapCellText(decodeHtmlEntities(x[1])))
-      .filter(Boolean);
-    return { popupId: popM ? popM[1] : "WDWL1", text: texts.join("\n") };
+    const unescaped = String(rawXml || "")
+      .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+      .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    const dec = decodeHtmlEntities(unescaped);
+    const popContM = dec.match(/<div[^>]*\bid="(WDWL\d+)_POP_CONT"[^>]*>([\s\S]*?)<\/div>/i);
+    const popAnyM = dec.match(/id="(WDWL\d+)(?:_POP_CONT|-r)?"/i);
+    const popupId = (popContM && popContM[1]) || (popAnyM && popAnyM[1]) || "WDWL1";
+
+    const collected = [];
+    // 1. Standard <textarea> elements (inner text, value attribute, or lsdata)
+    const popDiv = document.createElement("div");
+    popDiv.innerHTML = dec;
+    const popScope = popDiv.querySelector('[id^="WDWL"]') || popDiv;
+
+    Array.from(popScope.querySelectorAll("textarea, [ct='TE']")).forEach((ta) => {
+      const txt = extractSapInputDisplayText(ta);
+      if (txt && !collected.includes(txt)) collected.push(txt);
+    });
+
+    // 2. SAP FormattedTextView / multiline textbox / Note: label target if no textarea matched
+    if (collected.length === 0) {
+      const candidates = Array.from(popScope.querySelectorAll('[ct="FTV"], [data-hint*="TEXT"], [role="textbox"][aria-multiline="true"]'));
+      candidates.forEach((el) => {
+        const val = extractSapInputDisplayText(el);
+        if (val && !collected.includes(val)) collected.push(val);
+      });
+      if (collected.length === 0) {
+        const noteLbl = Array.from(popScope.querySelectorAll('label, [ct="L"]')).find((l) => /^Note\s*:?$/i.test(cleanSapCellText(l.textContent || "")));
+        if (noteLbl) {
+          const fId = noteLbl.getAttribute("for") || noteLbl.getAttribute("f");
+          const target = fId ? popScope.querySelector(`[id="${CSS.escape(fId)}"]`) : null;
+          if (target) {
+            const val = extractSapInputDisplayText(target);
+            if (val) collected.push(val);
+          }
+        }
+      }
+    }
+
+    const popupOpened = Boolean(
+      collected.length > 0 ||
+      (popContM && popContM[2] && popContM[2].trim().length > 0) ||
+      /openDivPopup/i.test(dec) ||
+      (/<div[^>]*\bid="WDWL\d+"[^>]*\bct="PW"/i.test(dec) && !/<div id="WDWL\d+_POP_CONT"[^>]*>\s*<\/div>/i.test(dec))
+    );
+
+    return { popupId, popupOpened, text: collected.join("\n") };
   }
 
-  /** A note title that already tells us the level (or No Level) does not need to be opened. */
+  /** A note title that already tells us the level (or No Level) does not need to be opened unless we want its body. */
   function titleRevealsLevel(title) {
-    return /no\s*level|\bbeg(?:inner)?\b|\b[ABC][0-2](?:\.\d)?\b|primary|starter|secondary|fail|راسب|ساقط/i.test(title || "");
+    return /no\s*level|\bbeg(?:inner)?\s*[a-e]\b|\b[ABC][1-2](?:\.[12])?\b|primary\s*plus|starter\s*[ab]|secondary\s*plus|\b(?:pp|up|lp)\s*[1-6]\b|fail|راسب|ساقط/i.test(title || "");
   }
 
   function applySapDeltaUpdates(xmlOrHtml, vdomContainer) {
@@ -648,38 +825,47 @@
       }
     });
 
-    // 2. Table notes & holds
+    // 2. Table notes & holds (strictly exclude nested layout tables inside <th> column headers or <td> cells!)
     const hdrTables = Array.from(vdom.querySelectorAll('table[id$="-mrss-hdr-none-content"], table'));
     hdrTables.forEach((hdrTbl) => {
+      if (hdrTbl.closest("th, [role='columnheader'], td[subct='STC']")) return;
       const headers = Array.from(hdrTbl.querySelectorAll("th, [role='columnheader']")).map((h) =>
         cleanSapCellText(h.textContent || "")
       );
       if (headers.some((h) => /Note|Hold|Comment|Remark|Text/i.test(h))) {
         const baseId = (hdrTbl.getAttribute("id") || "").replace(/-mrss-hdr-none-content$/, "");
         const contTbl = baseId
-          ? vdom.querySelector(`[id="${CSS.escape(baseId + "-mrss-cont-none-content")}"]`)
+          ? vdom.querySelector(`[id="${CSS.escape(baseId + "-mrss-cont-none-content")}"]`) || hdrTbl
           : hdrTbl;
         if (!contTbl) return;
 
-        const rows = Array.from(contTbl.querySelectorAll('tr[id*="-Row-"], tbody tr'));
+        const rows = Array.from(contTbl.querySelectorAll('tr[rr], tr[id*="-Row-"], tbody > tr'));
         rows.forEach((r) => {
           if (r.querySelector("th, [role='columnheader']")) return;
-          const stcCells = Array.from(r.querySelectorAll('td[subct="STC"]'));
-          const rawTds = stcCells.length > 0 ? stcCells : Array.from(r.querySelectorAll("td"));
+          if (r.closest("th, thead, [role='columnheader'], td[subct='STC']")) return;
+          if (r.getAttribute("rt") === "2") return;
+          const stcCells = Array.from(r.querySelectorAll(':scope > td[subct="STC"]'));
+          const rawTds = stcCells.length > 0 ? stcCells : Array.from(r.children).filter((el) => el.tagName === "TD");
+          if (rawTds.length === 0) return;
           const cells = rawTds.map((td) => {
-            const cb = td.querySelector("input[type='checkbox'], [role='checkbox'], [ct='CBX']");
+            const cb = td.querySelector("input[type='checkbox'], [role='checkbox'], [ct='CBX'], [ct='C']");
             if (cb) {
+              const ls = cb.getAttribute("lsdata") || "";
               const checked =
-                cb.checked || cb.getAttribute("aria-checked") === "true" || cb.classList.contains("lsCB--checked");
+                cb.checked ||
+                cb.getAttribute("aria-checked") === "true" ||
+                cb.classList.contains("lsCB--checked") ||
+                cb.classList.contains("lsCheckBox--checked") ||
+                /"0"\s*:\s*true/i.test(ls);
               return checked ? "Active Hold" : "No Hold";
             }
-            return cleanSapCellText(td.textContent || "");
+            return extractSapInputDisplayText(td);
           });
           const nonEmpty = cells.filter(Boolean);
           if (nonEmpty.length > 0 && !nonEmpty.every((c) => c === "No Hold")) {
             const rowStr = nonEmpty.join(" • ");
-            notesAndHolds.push(rowStr);
-            rawNotesList.push(rowStr);
+            if (!notesAndHolds.includes(rowStr)) notesAndHolds.push(rowStr);
+            if (!rawNotesList.includes(rowStr)) rawNotesList.push(rowStr);
           }
         });
       }
@@ -872,20 +1058,24 @@
     searchRoots.forEach((root) => {
       const rows = Array.from(root.querySelectorAll("tr"));
       rows.forEach((tr) => {
-        const cellEls = Array.from(tr.querySelectorAll('td[subct="STC"], td'));
-        if (cellEls.length < 3) return;
-        const cells = cellEls.map((td) => cleanSapCellText(td.textContent || "").trim());
+        if (tr.querySelector("th, [role='columnheader']")) return;
+        const trHtml = tr.outerHTML || "";
+        // Skip top Holds summary rows ("Active hold" / "LOCK_ALL_FG") that don't belong to the Notes list
+        if (/LOCK_ALL_FG|STATE_EC/i.test(trHtml)) return;
+        const cellEls = Array.from(tr.querySelectorAll('td[subct="STC"], td[id^="WD"]'));
+        if (cellEls.length < 2) return;
+        const cells = cellEls.map((td) => extractSapInputDisplayText(td).trim());
 
         // Find date column (Created On)
         const dateIdx = cells.findIndex((c) => /^\d{2}\.\d{2}\.\d{4}$/.test(c));
         if (dateIdx >= 2) {
           // Standard SAP Notes Table layout:
-          // [0] checkbox, [1] Type of note, [2] Note Title, [3] Created On, [4] Created By, [5] Changed By, [6] Changed on
-          const type = cells[dateIdx - 2];
+          // [0] checkbox, [1] Type of note (ComboBox lsdata), [2] Note Title, [3] Created On, [4] Created By
+          const type = cells[dateIdx - 2] || "General note";
           const title = cells[dateIdx - 1];
           const date = cells[dateIdx];
           const author = cells[dateIdx + 1] || "";
-          if (type && title) {
+          if (title) {
             addNote(type, title, date, author);
           }
         } else if (dateIdx === 1 && cells[0]) {
@@ -900,14 +1090,16 @@
       const tvMatches = Array.from(decodedXml.matchAll(/<span[^>]+ct="TV"[^>]*>([^<]+)<\/span>/gi))
         .map((m) => cleanSapCellText(m[1]).trim())
         .filter(Boolean);
-      const noise = new Set(["status", "note type", "valid from", "valid until", "empty", "content of list", "to select all, press the spacebar", "to select a row, press the spacebar."]);
+      const noise = new Set(["status", "note type", "valid from", "valid until", "start date", "end date", "active hold", "empty", "content of list", "to select all, press the spacebar", "to select a row, press the spacebar."]);
       const cleaned = tvMatches.filter((v) => !noise.has(v.toLowerCase()));
+      const isShortLevelToken = (s) =>
+        /^(?:[ABC][0-2](?:\.[12])?|PP[1-6]|LP[1-3]|UP[1-6]|L?SA[12]|L?SB[12]|USA[12]|USB[12]|USC1|P?ST[AB]|EY[1-3]|BEG[A-E]|IELTS|DUCKS|OWLS|CAMELS|EAGLES|WHALES)$/i.test(s || "");
 
       for (let i = 0; i < cleaned.length; i++) {
         const v = cleaned[i];
         const nextIsDate = cleaned[i + 1] && /\d{2}\.\d{2}\.\d{4}/.test(cleaned[i + 1]);
-        if (nextIsDate && !/^[A-Z0-9_]{3,15}$/.test(v)) {
-          const type = i > 0 && /^(?:General note|Academic|Data Migration|Registration|Attendance)$/i.test(cleaned[i - 1]) ? cleaned[i - 1] : "General note";
+        if (nextIsDate && (isShortLevelToken(v) || !/^[A-Z0-9_]{3,15}$/.test(v))) {
+          const type = i > 0 && /^(?:General note|Academic|OLC|Data Migration|Registration|Attendance(?:\/Assessment)?|Finance|School)$/i.test(cleaned[i - 1]) ? cleaned[i - 1] : "General note";
           const title = v;
           const date = cleaned[i + 1];
           const author = cleaned[i + 2] && /^[A-Za-z0-9_]{3,16}$/.test(cleaned[i + 2]) ? cleaned[i + 2] : "";
@@ -957,10 +1149,18 @@
       }
     });
 
-    // 4. Level detection from notes (sorted chronologically newest first by Created On date)
+    // 4. Level detection from notes (sorted chronologically newest first by Created On date;
+    //    prefer specific levels over generic "Beginner (A0)" on the same date)
+    const isGenericA0Lvl = (lvl) => !lvl || /^Beginner\s*\(A0\)$|^A0$/i.test(lvl);
     const notesWithLevel = notesList
       .filter((n) => n.detectedLevel)
-      .sort((a, b) => (b.dateNum || 0) - (a.dateNum || 0));
+      .sort((a, b) => {
+        const dDiff = (b.dateNum || 0) - (a.dateNum || 0);
+        if (dDiff !== 0) return dDiff;
+        const aGen = isGenericA0Lvl(a.detectedLevel) ? 1 : 0;
+        const bGen = isGenericA0Lvl(b.detectedLevel) ? 1 : 0;
+        return aGen - bGen;
+      });
 
     if (notesWithLevel.length > 0) {
       const newest = notesWithLevel[0];
@@ -974,8 +1174,8 @@
       };
     }
 
-    const notesOnlyText = (rawNotesList.join(" ") + " " + notesList.map((n) => `${n.title || ""} ${n.text || ""}`).join(" "));
-    const lvl = detectLevelFromNotesText(notesOnlyText, decodedXml);
+    const notesOnlyText = notesList.map((n) => `${n.text || ""} ${n.title || ""}`).join(" ");
+    const lvl = detectLevelFromNotesText(notesOnlyText);
     return {
       notesList,
       rawNotesList,
@@ -1004,49 +1204,131 @@
     return 0;
   }
 
-  /** Level rules: detects No Level, Early Years, Starter A/B, Primary Plus 1-6, Secondary/Upper Secondary Plus, Beginner A-E, and CEFR levels in notes. */
-  function detectLevelFromNotesText(text, extraXml) {
-    const t = String(text || "");
-    // Note: "No level assigned" in the SAP header is merely an unassigned placeholder, NOT a failed PT!
-    if (!/no\s*level\s*assigned/i.test(t) && (/(?:\bno\s*level\b|\bnot\s*placed\b|\bunplaced\b|ساقط|راسب|لم يجتز)/i.test(t) || /\bNo\s*Level\b/i.test(String(extraXml || "")))) {
-      return { detectedLevel: "No Level (Failed PT)", isNoLevel: true };
+  /**
+   * Comprehensive British Council Egypt Note-Level Detector:
+   * Accurately extracts Young Learner (EY, Starters, Primary Plus / LP / UP, Lower & Upper Secondary Plus),
+   * Adult Beginner (Beg A–E), Adult General English (BCE / MyClass A1–C2, Elementary..Advanced, IELTS),
+   * and No Level (Failed PT), including progression phrases like "Completed Beg A -> move to Beg B"
+   * or standalone shorthand notes like "A2", "B1", "PP3", "UP 2", "LP +1", "Sec A2", "Beg B".
+   */
+  const NOTE_LEVEL_RULES = [
+    // 1. Failed PT / No Level (must not match SAP's empty "No level assigned" placeholder)
+    { re: /\b(?:no[\s\-_]*level(?!\s*assigned)|not\s*placed|unplaced|failed\s*pt|did\s*not\s*pass|below\s*(?:beg(?:inner)?\s*a|a0))\b|(?:ساقط|راسب|لم\s*يجتز)/gi, resolve: () => ({ detectedLevel: "No Level (Failed PT)", isNoLevel: true }) },
+
+    // 2. Early Years (Ages 4–5)
+    { re: /\b(?:ey[\s\-_]*3|early[\s\-_]*years[\s\-_]*3|owls)\b/gi, resolve: () => ({ detectedLevel: "Early Years 3", isNoLevel: false }) },
+    { re: /\b(?:ey[\s\-_]*2|early[\s\-_]*years[\s\-_]*2|ducks)\b/gi, resolve: () => ({ detectedLevel: "Early Years 2", isNoLevel: false }) },
+    { re: /\b(?:ey[\s\-_]*1|early[\s\-_]*years[\s\-_]*1|pre[\s\-_]*school)\b/gi, resolve: () => ({ detectedLevel: "Early Years 1", isNoLevel: false }) },
+
+    // 3. Starters A & B (Ages 6–11)
+    { re: /\b(?:up[\s\-_]*starter(?:s)?[\s\-_]*b?|lp[\s\-_]*starter(?:s)?[\s\-_]*b|primary[\s\-_]*starter(?:s)?[\s\-_]*b|starter(?:s)?[\s\-_]*b|up[\s\-_]*stb|lp[\s\-_]*stb|pstb|st[\s\-_]*b)\b/gi, resolve: () => ({ detectedLevel: "Starter B", isNoLevel: false }) },
+    { re: /\b(?:lp[\s\-_]*starter(?:s)?[\s\-_]*a?|primary[\s\-_]*starter(?:s)?[\s\-_]*a|starter(?:s)?[\s\-_]*a|lp[\s\-_]*sta|psta|st[\s\-_]*a)\b/gi, resolve: () => ({ detectedLevel: "Starter A", isNoLevel: false }) },
+
+    // 4. Primary Plus 1–6 (including LP 1..3, LP +1..3, UP 1..6, UP +1..6, Primary +1..6, PP1..6, P+1..6 & Summer animals)
+    { re: /\b(?:(?:lp|up)[\s\-_]*)?(?:primary[\s\-_]*plus|pri[\s\-_]*plus|pplus|primary|pp|p)[\s\-_+]*([1-6])\b/gi, resolve: (m) => ({ detectedLevel: `Primary Plus ${m[1]}`, isNoLevel: false }) },
+    { re: /\b(?:lprimary|lower[\s\-_]*primary|lp)[\s\-_+]*([1-3])\b/gi, resolve: (m) => ({ detectedLevel: `Primary Plus ${m[1]}`, isNoLevel: false }) },
+    { re: /\b(?:uprimary|upper[\s\-_]*primary|up)[\s\-_+]*([1-6])\b/gi, resolve: (m) => ({ detectedLevel: `Primary Plus ${m[1]}`, isNoLevel: false }) },
+    { re: /\bwhales\b/gi, resolve: () => ({ detectedLevel: "Primary Plus 6", isNoLevel: false }) },
+    { re: /\beagles\b/gi, resolve: () => ({ detectedLevel: "Primary Plus 4", isNoLevel: false }) },
+    { re: /\bcrocodiles\b/gi, resolve: () => ({ detectedLevel: "Primary Plus 2", isNoLevel: false }) },
+    { re: /\bcamels\b/gi, resolve: () => ({ detectedLevel: "Primary Plus 1", isNoLevel: false }) },
+
+    // 5. Upper Secondary Plus (Ages 15–17)
+    { re: /\b(?:upper[\s\-_]*secondary(?:[\s\-_]*plus)?[\s\-_]*c1(?:\.1)?|u[\s\-_]*secondary[\s\-_]*c1(?:\.1)?|usec(?:[\s\-_]*plus)?[\s\-_]*c1(?:\.1)?|us[\s\-_]*c1(?:\.1)?|usc1(?:\.1)?|sc1(?:\.1)?|c1\.1)\b/gi, resolve: () => ({ detectedLevel: "Upper Secondary Plus C1.1", isNoLevel: false }) },
+    { re: /\b(?:upper[\s\-_]*secondary(?:[\s\-_]*plus)?[\s\-_]*b2(?:\.1)?|u[\s\-_]*secondary[\s\-_]*b2(?:\.1)?|usec(?:[\s\-_]*plus)?[\s\-_]*b2(?:\.1)?|us[\s\-_]*b2(?:\.1)?|usb2(?:\.1)?|b2\.1)\b/gi, resolve: () => ({ detectedLevel: "Upper Secondary Plus B2.1", isNoLevel: false }) },
+    { re: /\b(?:upper[\s\-_]*secondary(?:[\s\-_]*plus)?[\s\-_]*b1(?:\.1)?|u[\s\-_]*secondary[\s\-_]*b1(?:\.1)?|usec(?:[\s\-_]*plus)?[\s\-_]*b1(?:\.1)?|us[\s\-_]*b1(?:\.1)?|usb1(?:\.1)?|b1\.1|us[\s\-_]*int(?:ermediate)?(?:\+)?)\b/gi, resolve: () => ({ detectedLevel: "Upper Secondary Plus B1.1", isNoLevel: false }) },
+    { re: /\b(?:upper[\s\-_]*secondary(?:[\s\-_]*plus)?[\s\-_]*a2|u[\s\-_]*secondary[\s\-_]*a2|usec(?:[\s\-_]*plus)?[\s\-_]*a2|us[\s\-_]*a2|usa2|us[\s\-_]*pre[\s\-_]*int(?:ermediate)?(?:\+)?|usec[\s\-_]*pi)\b/gi, resolve: () => ({ detectedLevel: "Upper Secondary Plus A2", isNoLevel: false }) },
+    { re: /\b(?:upper[\s\-_]*secondary(?:[\s\-_]*plus)?[\s\-_]*a1|u[\s\-_]*secondary[\s\-_]*a1|usec(?:[\s\-_]*plus)?[\s\-_]*a1|us[\s\-_]*a1|usa1|us[\s\-_]*elem(?:entary)?)\b/gi, resolve: () => ({ detectedLevel: "Upper Secondary Plus A1", isNoLevel: false }) },
+
+    // 6. Lower Secondary Plus (Ages 12–14)
+    { re: /\b(?:(?:lower[\s\-_]*)?secondary(?:[\s\-_]*plus)?[\s\-_]*b2(?:\.2)?|l[\s\-_]*secondary[\s\-_]*b2(?:\.2)?|l?sec(?:[\s\-_]*plus)?[\s\-_]*b2(?:\.2)?|l?sb2(?:\.2)?|b2\.2)\b/gi, resolve: () => ({ detectedLevel: "Secondary Plus B2.2", isNoLevel: false }) },
+    { re: /\b(?:(?:lower[\s\-_]*)?secondary(?:[\s\-_]*plus)?[\s\-_]*b1(?:\.2)?|l[\s\-_]*secondary[\s\-_]*b1(?:\.2)?|l?sec(?:[\s\-_]*plus)?[\s\-_]*b1(?:\.2)?|l?sb1(?:\.2)?|b1\.2|sec(?:ondary)?[\s\-_]*int(?:ermediate)?(?:\+)?)\b/gi, resolve: () => ({ detectedLevel: "Secondary Plus B1.2", isNoLevel: false }) },
+    { re: /\b(?:(?:lower[\s\-_]*)?secondary(?:[\s\-_]*plus)?[\s\-_]*a2|l[\s\-_]*secondary[\s\-_]*a2|l?sec(?:[\s\-_]*plus)?[\s\-_]*a2|l?sa2|sec(?:ondary)?[\s\-_]*pre[\s\-_]*int(?:ermediate)?(?:\+)?|sec[\s\-_]*pi)\b/gi, resolve: () => ({ detectedLevel: "Secondary Plus A2", isNoLevel: false }) },
+    { re: /\b(?:(?:lower[\s\-_]*)?secondary(?:[\s\-_]*plus)?[\s\-_]*a1|l[\s\-_]*secondary[\s\-_]*a1|l?sec(?:[\s\-_]*plus)?[\s\-_]*a1|l?sa1|sec(?:ondary)?[\s\-_]*elem(?:entary)?)\b/gi, resolve: () => ({ detectedLevel: "Secondary Plus A1", isNoLevel: false }) },
+
+    // 7. Adult Beginner A–E
+    { re: /\b(?:ad[\s\-_]*)?(?:beg(?:inner)?|level)[\s\-_:]*([A-E])\b/gi, resolve: (m) => ({ detectedLevel: `Beginner ${m[1].toUpperCase()}`, isNoLevel: false }) },
+
+    // 8. IELTS
+    { re: /\bielts(?:\s*(?:teens|coach|prep))?\b/gi, resolve: (m) => ({ detectedLevel: /teens/i.test(m[0]) ? "IELTS Teens" : "IELTS", isNoLevel: false }) },
+
+    // 9. Adult General English / CEFR (BCE / MyClass / standalone A1, A2, B1, B2, C1, C2 & named English levels)
+    { re: /\b(?:bce|myclass|adult)?[\s\-_:]*([ABC][12])(?:\+|\b)/gi, resolve: (m) => ({ detectedLevel: m[1].toUpperCase(), isNoLevel: false }) },
+    { re: /\bupper[\s\-_]*int(?:ermediate)?\b/gi, resolve: () => ({ detectedLevel: "B2", isNoLevel: false }) },
+    { re: /\bpre[\s\-_]*int(?:ermediate)?\b/gi, resolve: () => ({ detectedLevel: "A2", isNoLevel: false }) },
+    { re: /\bintermediate\b/gi, resolve: () => ({ detectedLevel: "B1", isNoLevel: false }) },
+    { re: /\belementary\b/gi, resolve: () => ({ detectedLevel: "A1", isNoLevel: false }) },
+    { re: /\badvanced\b/gi, resolve: () => ({ detectedLevel: "C1", isNoLevel: false }) },
+
+    // 10. Generic A0 (lowest specificity — only if no specific Beg A–E or CEFR level matched)
+    { re: /\bA0\b/gi, resolve: () => ({ detectedLevel: "Beginner (A0)", isNoLevel: false }) },
+  ];
+
+  function collectLevelHitsInSegment(seg) {
+    const s = String(seg || "");
+    if (!s.trim()) return [];
+    const hits = [];
+    for (let rIdx = 0; rIdx < NOTE_LEVEL_RULES.length; rIdx++) {
+      const rule = NOTE_LEVEL_RULES[rIdx];
+      const rx = new RegExp(rule.re.source, "gi");
+      let m;
+      while ((m = rx.exec(s)) !== null) {
+        const start = m.index;
+        const end = start + m[0].length;
+        // Skip if an earlier higher-specificity rule already matched overlapping characters (e.g. "Secondary Plus A1" vs "A1")
+        const overlapsHigherRule = hits.some((h) => h.ruleIdx < rIdx && start < h.end && end > h.start);
+        if (overlapsHigherRule) continue;
+        const resolved = rule.resolve(m);
+        if (resolved && resolved.detectedLevel) {
+          hits.push({
+            start,
+            end,
+            ruleIdx: rIdx,
+            isGenericA0: /^Beginner\s*\(A0\)$/i.test(resolved.detectedLevel),
+            ...resolved,
+          });
+        }
+      }
     }
-    // Early Years
-    if (/\b(?:ey\s*2|early\s*years\s*2|ducks)\b/i.test(t)) return { detectedLevel: "Early Years 2", isNoLevel: false };
-    if (/\b(?:ey\s*3|early\s*years\s*3|owls)\b/i.test(t)) return { detectedLevel: "Early Years 3", isNoLevel: false };
-    // Starter A / B
-    if (/\b(?:lp\s*starter\s*a|primary\s*starter\s*a|starter\s*a|psta|sta)\b/i.test(t)) return { detectedLevel: "Starter A", isNoLevel: false };
-    if (/\b(?:up\s*starter\s*b|lp\s*starter\s*b|primary\s*starter\s*b|starter\s*b|pstb|stb)\b/i.test(t)) return { detectedLevel: "Starter B", isNoLevel: false };
-    // Primary Plus 1-6
-    const ppM = t.match(/\b(?:(?:lp|up)\s*)?(?:primary\s*plus|pri\s*plus|pp)[\s\-_]*([1-6])\b/i);
-    if (ppM) return { detectedLevel: `Primary Plus ${ppM[1]}`, isNoLevel: false };
-    if (/\bcamels\b/i.test(t)) return { detectedLevel: "Primary Plus 1", isNoLevel: false };
-    if (/\bcrocodiles\b/i.test(t)) return { detectedLevel: "Primary Plus 2", isNoLevel: false };
-    if (/\beagles\b/i.test(t)) return { detectedLevel: "Primary Plus 4", isNoLevel: false };
-    if (/\bwhales\b/i.test(t)) return { detectedLevel: "Primary Plus 6", isNoLevel: false };
-    // Upper Secondary Plus
-    if (/\b(?:upper\s*secondary(?:\s*plus)?\s*a1|usec(?:\s*plus)?\s*a1|usa1|us\s*elementary)\b/i.test(t)) return { detectedLevel: "Upper Secondary Plus A1", isNoLevel: false };
-    if (/\b(?:upper\s*secondary(?:\s*plus)?\s*a2|usec(?:\s*plus)?\s*a2|usa2|us\s*pre[\s\-]*int(?:ermediate)?(?:\+)?)\b/i.test(t)) return { detectedLevel: "Upper Secondary Plus A2", isNoLevel: false };
-    if (/\b(?:upper\s*secondary(?:\s*plus)?\s*b1(?:\.1)?|usec(?:\s*plus)?\s*b1(?:\.1)?|usb1(?:\.1)?)\b/i.test(t)) return { detectedLevel: "Upper Secondary Plus B1.1", isNoLevel: false };
-    if (/\b(?:upper\s*secondary(?:\s*plus)?\s*b2(?:\.1)?|usec(?:\s*plus)?\s*b2(?:\.1)?|usb2(?:\.1)?)\b/i.test(t)) return { detectedLevel: "Upper Secondary Plus B2.1", isNoLevel: false };
-    if (/\b(?:upper\s*secondary(?:\s*plus)?\s*c1(?:\.1)?|usec(?:\s*plus)?\s*c1(?:\.1)?|usc1(?:\.1)?|us\s*c1)\b/i.test(t)) return { detectedLevel: "Upper Secondary Plus C1.1", isNoLevel: false };
-    // Lower Secondary Plus
-    if (/\b(?:(?:lower\s*)?secondary(?:\s*plus)?\s*a1|sec(?:\s*plus)?\s*a1|sa1|secondary\s*elementary)\b/i.test(t)) return { detectedLevel: "Secondary Plus A1", isNoLevel: false };
-    if (/\b(?:(?:lower\s*)?secondary(?:\s*plus)?\s*a2|sec(?:\s*plus)?\s*a2|sa2|secondary\s*pre[\s\-]*int(?:ermediate)?(?:\+)?)\b/i.test(t)) return { detectedLevel: "Secondary Plus A2", isNoLevel: false };
-    if (/\b(?:(?:lower\s*)?secondary(?:\s*plus)?\s*b1(?:\.2)?|sec(?:\s*plus)?\s*b1(?:\.2)?|secb1(?:\.2)?)\b/i.test(t)) return { detectedLevel: "Secondary Plus B1.2", isNoLevel: false };
-    if (/\b(?:(?:lower\s*)?secondary(?:\s*plus)?\s*b2(?:\.2)?|sec(?:\s*plus)?\s*b2(?:\.2)?|secb2(?:\.2)?)\b/i.test(t)) return { detectedLevel: "Secondary Plus B2.2", isNoLevel: false };
-    // Beginner A-E / A0
-    const begMatch = t.match(/\b(?:BEG(?:INNER)?|LEVEL)[\s\-_]*([A-E])\b/i);
-    if (begMatch) return { detectedLevel: `Beginner ${begMatch[1].toUpperCase()}`, isNoLevel: false };
-    if (/\bA0\b/i.test(t)) return { detectedLevel: "Beginner (A0)", isNoLevel: false };
-    // Explicit CEFR sub-levels or standalone CEFR
-    if (/\bB1\.1\b/i.test(t)) return { detectedLevel: "Upper Secondary Plus B1.1", isNoLevel: false };
-    if (/\bB1\.2\b/i.test(t)) return { detectedLevel: "Secondary Plus B1.2", isNoLevel: false };
-    if (/\bB2\.1\b/i.test(t)) return { detectedLevel: "Upper Secondary Plus B2.1", isNoLevel: false };
-    if (/\bB2\.2\b/i.test(t)) return { detectedLevel: "Secondary Plus B2.2", isNoLevel: false };
-    if (/\bC1\.1\b/i.test(t)) return { detectedLevel: "Upper Secondary Plus C1.1", isNoLevel: false };
-    const cefrM = t.trim().match(/^(?:level[\s:=-]*)?(A1|A2|B1|B2|C1)$/i) || t.match(/\b(?:level|placed(?:\s+in)?|result|pt)[\s:=-]+(A1|A2|B1|B2|C1)\b/i);
-    if (cefrM) return { detectedLevel: cefrM[1].toUpperCase(), isNoLevel: false };
+    hits.sort((a, b) => a.start - b.start || a.ruleIdx - b.ruleIdx);
+    return hits;
+  }
+
+  function detectLevelFromNotesText(text, extraXml) {
+    const t = String(text || "").trim();
+    if (!t) {
+      if (extraXml && /\bNo\s*Level\b/i.test(String(extraXml)) && !/no\s*level\s*assigned/i.test(String(extraXml))) {
+        return { detectedLevel: "No Level (Failed PT)", isNoLevel: true };
+      }
+      return { detectedLevel: null, isNoLevel: false };
+    }
+
+    // 1. Check explicit target/outcome directives first (e.g. "Completed Beg A -> move to Beg B", "Placed in: A2", "Recommended level: PP3")
+    const targetPhraseRe = /(?:move\s*(?:to|into)|upgrade\s*(?:to)?|progress\s*(?:to)?|next(?:\s*level)?|book(?:ing)?|placed?\s*(?:in|at|into)?|recommended(?:\s*level)?|final(?:\s*level)?|target(?:\s*level)?|pt\s*result|result|->|→|=>)\s*[:=\-]?\s*([^\r\n.;,]{1,45})/gi;
+    let tm;
+    let lastTargetHit = null;
+    while ((tm = targetPhraseRe.exec(t)) !== null) {
+      const subHits = collectLevelHitsInSegment(tm[1]).filter((h) => !h.isGenericA0);
+      if (subHits.length > 0) {
+        lastTargetHit = subHits[subHits.length - 1];
+      }
+    }
+    if (lastTargetHit) {
+      return { detectedLevel: lastTargetHit.detectedLevel, isNoLevel: lastTargetHit.isNoLevel };
+    }
+
+    // 2. Scan full text; prefer specific levels over generic A0, and if multiple levels appear in chronological flow, pick the last one
+    //    (unless followed by "(previously X)" / "(was X)")
+    const cleanedForFlow = t.replace(/\(\s*(?:was|previously|old|from)\s+[^)]+\)/gi, " ");
+    const allHits = collectLevelHitsInSegment(cleanedForFlow);
+    const specificHits = allHits.filter((h) => !h.isGenericA0);
+    if (specificHits.length > 0) {
+      const chosen = specificHits[specificHits.length - 1];
+      return { detectedLevel: chosen.detectedLevel, isNoLevel: chosen.isNoLevel };
+    }
+    if (allHits.length > 0) {
+      return { detectedLevel: allHits[allHits.length - 1].detectedLevel, isNoLevel: allHits[allHits.length - 1].isNoLevel };
+    }
     return { detectedLevel: null, isNoLevel: false };
   }
 
@@ -1070,8 +1352,23 @@
     const backFromHistoryBtn = backBtnM ? backBtnM[1] : null;
 
     // 1. Semantic ATS extraction using SAP WebAssistant data-hints (FPM_LIST_UIBB_ATS)
-    // Every row in SAP WebDynpro ATS tables is identified by id="<tableId>-mrss-cont-none-Row-<index>"
-    // and carries semantic field tags like LIST_VIEW.E_STEXT_FPM_CE, LIST_VIEW.SMSTATUST_FPM_CE, etc.
+    // SapTableCS (ct="STCS") splits frozen left columns (e.g. Course link <a ct="LN"> in -mrss-cont-left-Row-<index>)
+    // from scrollable columns (-mrss-cont-none-Row-<index>). Map frozen left row links first!
+    const leftLinkByRowIndex = {};
+    const leftRowRe = /<tr[^>]*\bid="[A-Za-z0-9_\-]+-mrss-cont-left-Row-(\d+)"[^>]*>([\s\S]*?)<\/tr>/gi;
+    let lrm;
+    while ((lrm = leftRowRe.exec(decodedXml)) !== null) {
+      const rIdx = parseInt(lrm[1], 10);
+      const lHtml = lrm[2] || "";
+      const lMatch =
+        lHtml.match(/<a[^>]*\bid="(WD[0-9A-F]+)"[^>]*\bct="LN"[^>]*>/i) ||
+        lHtml.match(/<a[^>]*\bct="LN"[^>]*\bid="(WD[0-9A-F]+)"[^>]*>/i) ||
+        lHtml.match(/<a[^>]*\bid="(WD[0-9A-F]+)"[^>]*>/i);
+      if (lMatch && lMatch[1] && !leftLinkByRowIndex[rIdx]) {
+        leftLinkByRowIndex[rIdx] = lMatch[1];
+      }
+    }
+
     const rowIdRegex = /id="[A-Za-z0-9_\-]+-mrss-cont-none-Row-(\d+)"/g;
     const rowPositions = [];
     let rm;
@@ -1102,7 +1399,7 @@
           chunk.match(/<a[^>]*\bid="(WD[0-9A-F]+)"[^>]*\bct="LN"[^>]*>/i) ||
           chunk.match(/<a[^>]*\bct="LN"[^>]*\bid="(WD[0-9A-F]+)"[^>]*>/i) ||
           chunk.match(/<a[^>]*\bid="(WD[0-9A-F]+)"[^>]*>/i);
-        const linkId = (linkM && linkM[1]) || "";
+        const linkId = (linkM && linkM[1]) || leftLinkByRowIndex[rowPositions[i].rowIndex] || "";
         const courseCode = getHint("E_SHORT_FPM_CE") || getHint("SM_SHORT_FPM_CE");
         const courseDescription = getHint("SM_STEXT_FPM_CE");
         const classTitle = getHint("E_SHORT_FPM_CE") || courseCode;
@@ -1199,7 +1496,15 @@
             const status = tds[9] || "";
             const bookingDate = tds[10] || "";
             const bookingTime = tds[11] || "";
-            const linkEl = tr.querySelector('a[id^="WD"][ct="LN"], a[id^="WD"]');
+            let linkEl = tr.querySelector('a[id^="WD"][ct="LN"], a[id^="WD"]');
+            if (!linkEl) {
+              const trIdAttr = tr.getAttribute("id") || "";
+              const leftRowId = trIdAttr.replace(/-mrss-cont-none-Row-(\d+)$/i, "-mrss-cont-left-Row-$1");
+              if (leftRowId && leftRowId !== trIdAttr) {
+                const leftTr = root.querySelector(`[id="${CSS.escape(leftRowId)}"]`);
+                if (leftTr) linkEl = leftTr.querySelector('a[id^="WD"][ct="LN"], a[id^="WD"]');
+              }
+            }
             const linkId = (linkEl && linkEl.getAttribute("id")) || "";
 
             if (!courseCode && !courseDescription && !session) return;
@@ -1250,7 +1555,14 @@
       rows.forEach((tr) => {
         const cellEls = Array.from(tr.querySelectorAll('td[subct="STC"], td'));
         if (cellEls.length < 3) return;
-        const cells = cellEls.map((td) => cleanSapCellText(td.textContent || "").trim());
+        const cells = cellEls.map((td) => {
+          const inp = td.querySelector("input, textarea");
+          if (inp) {
+            const iv = cleanSapCellText(inp.value || inp.getAttribute("value") || "").trim();
+            if (iv) return iv;
+          }
+          return cleanSapCellText(td.textContent || "").trim();
+        });
 
         const lvlIdx = cells.findIndex((c) => lvlRegex.test(c));
         if (lvlIdx >= 0) {
@@ -1356,84 +1668,436 @@
   }
 
   function parseSapNumber(raw) {
-    if (!raw) return 0;
-    let s = String(raw).trim();
+    if (raw === null || raw === undefined) return 0;
+    let s = String(raw).replace(/[\u00a0\s]/g, "").trim();
+    if (!s || /^empty$/i.test(s)) return 0;
+
     let isNeg = false;
+    if (s.startsWith("(") && s.endsWith(")")) {
+      isNeg = true;
+      s = s.slice(1, -1).trim();
+    }
     if (s.endsWith("-")) {
       isNeg = true;
       s = s.slice(0, -1).trim();
     } else if (s.startsWith("-")) {
       isNeg = true;
       s = s.slice(1).trim();
+    } else if (s.startsWith("+")) {
+      s = s.slice(1).trim();
     }
-    s = s.replace(/\./g, "").replace(/,/g, ".");
-    const num = parseFloat(s) || 0;
-    return isNeg ? -num : num;
+
+    if (/,\d{1,2}$/.test(s)) {
+      // SAP European decimal notation: e.g. "24.400,00" or "200,00"
+      s = s.replace(/\./g, "").replace(/,/g, ".");
+    } else if (/\.\d{1,2}$/.test(s)) {
+      // SAP English/US decimal notation: e.g. "24,400.00" or "200.00"
+      s = s.replace(/,/g, "");
+    } else {
+      s = s.replace(/,/g, "");
+    }
+
+    const num = parseFloat(s);
+    if (!Number.isFinite(num)) return 0;
+    const rounded = Math.round(num * 100) / 100;
+    return isNeg && rounded !== 0 ? -rounded : rounded;
+  }
+
+  function mapPaymentDocType(dt) {
+    const code = String(dt || "").trim().toUpperCase();
+    if (code === "CP") return "Card / POS (CP)";
+    if (code === "CS") return "Cash (CS)";
+    if (code === "BT" || code === "BK" || code === "TR") return `Bank Transfer (${code})`;
+    if (code === "CH" || code === "CK") return `Cheque (${code})`;
+    if (code === "ON" || code === "WB" || code === "EP") return `Online (${code})`;
+    return code ? `Payment (${code})` : "Payment";
+  }
+
+  function formatMoneyAmount(val, currency = "EGP", showPlus = false) {
+    const abs = Math.abs(Number(val) || 0);
+    const hasCents = Math.abs(abs - Math.round(abs)) >= 0.01;
+    const numStr = abs.toLocaleString("en-US", {
+      minimumFractionDigits: hasCents ? 2 : 0,
+      maximumFractionDigits: hasCents ? 2 : 0,
+    });
+    const prefix = val < 0 ? "-" : val > 0 && showPlus ? "+" : "";
+    return `${prefix}${numStr} ${currency}`;
   }
 
   function parseAccountBalance(htmlOrXml) {
-    if (!htmlOrXml) {
-      return {
-        open: 0,
-        currency: "EGP",
-        isCredit: false,
-        isDebt: false,
-        isSettled: true,
-        amount: 0,
-        formatted: "0 EGP",
-      };
-    }
+    const emptyResult = {
+      open: 0,
+      debit: 0,
+      credit: 0,
+      totalPaidNet: 0,
+      currency: "EGP",
+      isCredit: false,
+      isDebt: false,
+      isSettled: true,
+      noPostingsYet: false,
+      hasTotalRow: false,
+      hasMoreRows: false,
+      amount: 0,
+      formatted: "0 EGP",
+      payments: [],
+      openItems: [],
+      lineItems: [],
+      fetchedFromSap: false,
+    };
+
+    if (!htmlOrXml) return emptyResult;
 
     const unescaped = String(htmlOrXml)
       .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
       .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
     const decoded = decodeHtmlEntities(unescaped);
 
-    const totalMatches = Array.from(decoded.matchAll(/class="[^"]*urColorTotal[^"]*"[^>]*>([\s\S]*?)<\/(?:div|span)>/gi));
-    const totalTexts = totalMatches.map((m) => cleanSapCellText(m[1])).filter(Boolean);
+    // Case 1: SAP FPL9 Selection Screen returned "No items selected" (brand-new student with zero postings)
+    const hasAbapCells = /wnd\[0\]\/usr\/lbl\[\d+,\d+\]/i.test(decoded);
+    if (!hasAbapCells && /No\s+items\s+selected/i.test(decoded)) {
+      return {
+        ...emptyResult,
+        noPostingsYet: true,
+        hasTotalRow: true,
+        fetchedFromSap: true,
+      };
+    }
 
-    let currency = "EGP";
-    const foundCur = totalTexts.find((t) => /^[A-Z]{3}$/.test(t));
-    if (foundCur) currency = foundCur;
+    // Extract ABAP List cells by exact (col, row) coordinates from SAP ITS WebGUI HTML
+    const rowsMap = new Map();
+    let maxRowSeen = 0;
+    const cellRe = /<div\b([^>]*\bct="AL([TI])"[^>]*)>([\s\S]*?)<\/div>/gi;
+    let cm;
+    while ((cm = cellRe.exec(decoded)) !== null) {
+      const attrs = cm[1] || "";
+      if (/lsAbapList__image--type/i.test(attrs)) continue;
+      const sidM = attrs.match(/"SID"\s*:\s*"wnd\[0\]\/usr\/lbl\[(\d+),(\d+)\]"/i);
+      if (!sidM) continue;
 
-    let openStr = "0,00";
-    let debitStr = "0,00";
-    let creditStr = "0,00";
+      const col = parseInt(sidM[1], 10);
+      const row = parseInt(sidM[2], 10);
+      if (row > maxRowSeen) maxRowSeen = row;
 
-    const numberItems = totalTexts.filter((t) => /\d+,\d{2}/.test(t));
-    if (numberItems.length >= 3) {
-      debitStr = numberItems[0];
-      creditStr = numberItems[1];
-      openStr = numberItems[2];
-    } else if (numberItems.length > 0) {
-      openStr = numberItems[numberItems.length - 1];
-    } else {
-      const openLblMatch = Array.from(decoded.matchAll(/id="[^"]*lbl\[106,\d+\]"[^>]*>([\s\S]*?)<\/(?:div|span)>/gi));
-      if (openLblMatch.length > 0) {
-        const last = cleanSapCellText(openLblMatch[openLblMatch.length - 1][1]);
-        if (/\d+,\d{2}/.test(last)) openStr = last;
+      const isTotal = /urColorTotal/i.test(attrs);
+      const isSubTotal = /SubTotal/i.test(attrs);
+      let text = cleanSapCellText(cm[3].replace(/<[^>]+>/g, ""));
+      let iconTitle = "";
+      if (cm[2].toUpperCase() === "I") {
+        const titleM = attrs.match(/\btitle="([^"]+)"/i);
+        if (titleM && titleM[1]) {
+          iconTitle = cleanSapCellText(titleM[1]);
+        }
+      }
+      if (!text && !iconTitle && !isTotal) continue;
+
+      if (!rowsMap.has(row)) rowsMap.set(row, []);
+      rowsMap.get(row).push({
+        col,
+        row,
+        text,
+        iconTitle,
+        isTotal,
+        isSubTotal,
+      });
+    }
+
+    // Check vertical scrollbar metadata to detect if SAP truncated bottom rows
+    let scrollTotalRows = 0;
+    const scrollRe = /id="[^"]*scroll[^"]*"[^>]*lsdata='([^']+)'/gi;
+    let sm;
+    while ((sm = scrollRe.exec(decoded)) !== null) {
+      const ls = sm[1] || "";
+      if (ls.includes('"ROW"')) {
+        const totM = ls.match(/"10"\s*:\s*(\d+)/);
+        if (totM) scrollTotalRows = Math.max(scrollTotalRows, parseInt(totM[1], 10));
       }
     }
 
-    const open = parseSapNumber(openStr);
-    const debit = parseSapNumber(debitStr);
-    const credit = parseSapNumber(creditStr);
-    const isCredit = open < 0;
-    const isDebt = open > 0;
-    const isSettled = open === 0;
+    // Default British Council Egypt SAP FPL9 column layout (auto-calibrated from header row when present)
+    const cols = {
+      tl: 1,
+      posted: 6,
+      year: 17,
+      ses: 22,
+      course: 26,
+      regNo: 67,
+      cur: 78,
+      debit: 82,
+      credit: 94,
+      open: 106,
+      dueDate: 118,
+      feeNo: 129,
+      feeText: 142,
+      docType: 163,
+      main: 166,
+      subT: 171,
+      docNo: 176,
+      clearing: 187,
+    };
+
+    const sortedRowNums = Array.from(rowsMap.keys()).sort((a, b) => a - b);
+    let headerRowNum = -1;
+
+    for (const rNum of sortedRowNums) {
+      const rCells = rowsMap.get(rNum);
+      const joined = rCells.map((c) => c.text).join(" | ");
+      if (/\bPosted\b/i.test(joined) && (/\bDebit\b/i.test(joined) || /\bCredit\b/i.test(joined) || /\bClass\/Course\b/i.test(joined))) {
+        headerRowNum = rNum;
+        rCells.forEach((c) => {
+          const t = c.text.toLowerCase();
+          if (t === "tl") cols.tl = c.col;
+          else if (t === "posted" || t === "pstng date") cols.posted = c.col;
+          else if (t === "year") cols.year = c.col;
+          else if (t === "ses") cols.ses = c.col;
+          else if (t.includes("class/course") || t === "contract" || t.includes("course")) cols.course = c.col;
+          else if (t.includes("reg.no")) cols.regNo = c.col;
+          else if (t === "cur" || t === "crcy") cols.cur = c.col;
+          else if (t === "debit") cols.debit = c.col;
+          else if (t === "credit") cols.credit = c.col;
+          else if (t === "open" || t.includes("open amount")) cols.open = c.col;
+          else if (t.includes("due")) cols.dueDate = c.col;
+          else if (t.includes("fee no")) cols.feeNo = c.col;
+          else if (t.includes("fee text") || t === "text") cols.feeText = c.col;
+          else if (t === "dt") cols.docType = c.col;
+          else if (t === "main") cols.main = c.col;
+          else if (t === "subt") cols.subT = c.col;
+          else if (t === "document" || t.includes("doc. no")) cols.docNo = c.col;
+          else if (t === "clearing" || t.includes("clrng")) cols.clearing = c.col;
+        });
+        break;
+      }
+    }
+
+    function getCellAt(rCells, targetCol, tolLeft = 3, tolRight = 4) {
+      let best = null;
+      let bestDist = 999;
+      for (const c of rCells) {
+        if (c.col >= targetCol - tolLeft && c.col <= targetCol + tolRight) {
+          const d = Math.abs(c.col - targetCol);
+          if (d < bestDist && (c.text || c.iconTitle)) {
+            best = c;
+            bestDist = d;
+          }
+        }
+      }
+      return best;
+    }
+
+    let currency = "EGP";
+    let hasTotalRow = false;
+    let totalDebit = 0;
+    let totalCredit = 0;
+    let totalOpen = 0;
+    const lineItems = [];
+
+    for (const rNum of sortedRowNums) {
+      const rCells = rowsMap.get(rNum);
+      if (!rCells || rCells.length === 0) continue;
+
+      const rowIsTotal = rCells.some((c) => c.isTotal);
+      if (rowIsTotal) {
+        hasTotalRow = true;
+        const curCell = getCellAt(rCells, cols.cur, 2, 3) || rCells.find((c) => /^[A-Z]{3}$/.test(c.text));
+        if (curCell && /^[A-Z]{3}$/.test(curCell.text)) currency = curCell.text;
+        const debCell = getCellAt(rCells, cols.debit, 4, 5);
+        const credCell = getCellAt(rCells, cols.credit, 4, 5);
+        const openCell = getCellAt(rCells, cols.open, 4, 5);
+        if (debCell && debCell.text) totalDebit += Math.abs(parseSapNumber(debCell.text));
+        if (credCell && credCell.text) totalCredit += Math.abs(parseSapNumber(credCell.text));
+        if (openCell && openCell.text) totalOpen += parseSapNumber(openCell.text);
+        continue;
+      }
+
+      if (headerRowNum >= 0 && rNum <= headerRowNum) continue;
+      if (headerRowNum < 0 && rNum < 12) continue;
+      if (rCells.some((c) => c.isSubTotal)) continue;
+
+      const postedDate = (getCellAt(rCells, cols.posted, 2, 3) || {}).text || "";
+      const docNo = (getCellAt(rCells, cols.docNo, 2, 4) || {}).text || "";
+      const debStr = (getCellAt(rCells, cols.debit, 4, 5) || {}).text || "";
+      const credStr = (getCellAt(rCells, cols.credit, 4, 5) || {}).text || "";
+      const openStr = (getCellAt(rCells, cols.open, 4, 5) || {}).text || "";
+
+      if (!postedDate && !docNo && !debStr && !credStr && !openStr) continue;
+      // Must look like a valid posting date or numeric amount row
+      if (postedDate && !/^\d{2}[./-]\d{2}[./-]\d{4}$/.test(postedDate) && !debStr && !credStr && !openStr) continue;
+
+      const rowCur = (getCellAt(rCells, cols.cur, 2, 3) || {}).text || "";
+      if (/^[A-Z]{3}$/.test(rowCur)) currency = rowCur;
+
+      const tlCell = getCellAt(rCells, cols.tl, 1, 2);
+      const statusIcon = (tlCell && (tlCell.iconTitle || tlCell.text)) || "";
+      const year = (getCellAt(rCells, cols.year, 2, 2) || {}).text || "";
+      const session = (getCellAt(rCells, cols.ses, 2, 2) || {}).text || "";
+      const classCourse = (getCellAt(rCells, cols.course, 2, 10) || {}).text || "";
+      const regNo = (getCellAt(rCells, cols.regNo, 2, 4) || {}).text || "";
+      const dueDate = (getCellAt(rCells, cols.dueDate, 2, 3) || {}).text || "";
+      const feeNo = (getCellAt(rCells, cols.feeNo, 2, 4) || {}).text || "";
+      const feeText = (getCellAt(rCells, cols.feeText, 2, 8) || {}).text || "";
+      const docType = (getCellAt(rCells, cols.docType, 1, 2) || {}).text || "";
+      const mainTrans = (getCellAt(rCells, cols.main, 1, 2) || {}).text || "";
+      const subTrans = (getCellAt(rCells, cols.subT, 1, 2) || {}).text || "";
+      const clearingDoc = (getCellAt(rCells, cols.clearing, 2, 4) || {}).text || "";
+
+      const debitVal = Math.abs(parseSapNumber(debStr));
+      const creditVal = Math.abs(parseSapNumber(credStr));
+      const openVal = parseSapNumber(openStr);
+
+      const isPaymentLine = Boolean(
+        mainTrans === "9PAY" ||
+        subTrans === "PAYM" ||
+        /^(?:payment|down\s*payment|on[\s-]*account|refund|outgoing\s*payment)/i.test(feeText) ||
+        (docType === "CP" || docType === "CS")
+      );
+
+      lineItems.push({
+        rowIndex: rNum,
+        statusIcon,
+        postedDate,
+        dateNum: parseSapDateToNum(postedDate),
+        year,
+        session,
+        classCourse,
+        regNo,
+        currency: rowCur || currency,
+        debit: debitVal,
+        credit: creditVal,
+        open: openVal,
+        dueDate,
+        feeNo,
+        feeText,
+        docType,
+        mainTrans,
+        subTrans,
+        docNo,
+        clearingDoc,
+        isPaymentLine,
+      });
+    }
+
+    // Fallback for legacy / simplified urColorTotal snippets without full ABAP list coordinates
+    if (!hasTotalRow && lineItems.length === 0) {
+      const totalMatches = Array.from(decoded.matchAll(/class="[^"]*urColorTotal[^"]*"[^>]*>([\s\S]*?)<\/(?:div|span)>/gi));
+      const totalTexts = totalMatches.map((m) => cleanSapCellText(m[1].replace(/<[^>]+>/g, ""))).filter(Boolean);
+      const foundCur = totalTexts.find((t) => /^[A-Z]{3}$/.test(t));
+      if (foundCur) currency = foundCur;
+      const numberItems = totalTexts.filter((t) => /\d+[.,]\d{2}/.test(t));
+      if (numberItems.length >= 3) {
+        hasTotalRow = true;
+        totalDebit = Math.abs(parseSapNumber(numberItems[0]));
+        totalCredit = Math.abs(parseSapNumber(numberItems[1]));
+        totalOpen = parseSapNumber(numberItems[2]);
+      } else if (numberItems.length > 0) {
+        hasTotalRow = true;
+        totalOpen = parseSapNumber(numberItems[numberItems.length - 1]);
+      }
+    }
+
+    // If line items were parsed but total row was off-screen, compute totals directly from line items
+    if (!hasTotalRow && lineItems.length > 0) {
+      totalDebit = Math.round(lineItems.reduce((s, it) => s + (it.debit || 0), 0) * 100) / 100;
+      totalCredit = Math.round(lineItems.reduce((s, it) => s + (it.credit || 0), 0) * 100) / 100;
+      totalOpen = Math.round(lineItems.reduce((s, it) => s + (it.open || 0), 0) * 100) / 100;
+    }
+
+    // Group payment clearing sub-items by SAP Payment Document # to reconstruct exact Payment Receipts
+    const paymentGroups = new Map();
+    lineItems.forEach((it) => {
+      if (!it.isPaymentLine) return;
+      const key = it.docNo || `${it.postedDate}|${it.docType}|${it.rowIndex}`;
+      if (!paymentGroups.has(key)) {
+        paymentGroups.set(key, {
+          docNo: it.docNo || "—",
+          postedDate: it.postedDate || "",
+          dateNum: it.dateNum || 0,
+          docType: it.docType || "",
+          methodLabel: mapPaymentDocType(it.docType),
+          currency: it.currency || currency,
+          sumCredit: 0,
+          sumDebit: 0,
+          openAmount: 0,
+          coursesSet: new Set(),
+          regSet: new Set(),
+          feeTextsSet: new Set(),
+          lineCount: 0,
+          clearingDoc: it.clearingDoc || "",
+        });
+      }
+      const grp = paymentGroups.get(key);
+      grp.sumCredit += it.credit || 0;
+      grp.sumDebit += it.debit || 0;
+      grp.openAmount += it.open || 0;
+      grp.lineCount += 1;
+      if (it.classCourse) grp.coursesSet.add(it.classCourse);
+      if (it.regNo) grp.regSet.add(it.regNo);
+      if (it.feeText) grp.feeTextsSet.add(it.feeText);
+      if (!grp.postedDate && it.postedDate) {
+        grp.postedDate = it.postedDate;
+        grp.dateNum = it.dateNum || 0;
+      }
+    });
+
+    const payments = Array.from(paymentGroups.values())
+      .map((g) => {
+        const netAmount = Math.round((g.sumCredit - g.sumDebit) * 100) / 100;
+        const openAmount = Math.round(g.openAmount * 100) / 100;
+        const courses = Array.from(g.coursesSet);
+        return {
+          docNo: g.docNo,
+          postedDate: g.postedDate,
+          dateNum: g.dateNum,
+          docType: g.docType,
+          methodLabel: g.methodLabel,
+          currency: g.currency,
+          netAmount,
+          formattedAmount: formatMoneyAmount(Math.abs(netAmount), g.currency, false),
+          isRefund: netAmount < 0,
+          isUnallocatedCredit: openAmount < -0.01,
+          openAmount,
+          courses,
+          coursesSummary: courses.length > 0 ? courses.join(" · ") : "Account Payment",
+          regNumbers: Array.from(g.regSet),
+          lineCount: g.lineCount,
+          isCleared: Boolean(g.clearingDoc),
+        };
+      })
+      .filter((p) => Math.abs(p.netAmount) >= 0.01)
+      .sort((a, b) => (b.dateNum - a.dateNum) || String(b.docNo).localeCompare(String(a.docNo)));
+
+    const totalPaidNet = Math.round(payments.reduce((s, p) => s + p.netAmount, 0) * 100) / 100;
+    const openItems = lineItems.filter((it) => Math.abs(it.open) >= 0.01);
+
+    const open = Math.round(totalOpen * 100) / 100;
+    const debit = Math.round(totalDebit * 100) / 100;
+    const credit = Math.round(totalCredit * 100) / 100;
+    const isCredit = open < -0.009;
+    const isDebt = open > 0.009;
+    const isSettled = !isCredit && !isDebt;
     const amount = Math.abs(open);
-    const formatted = `${open < 0 ? "-" : open > 0 ? "+" : ""}${Math.round(amount).toLocaleString("en-US")} ${currency}`;
+    const formatted = isSettled ? `0 ${currency}` : formatMoneyAmount(open, currency, true);
+    const hasMoreRows = Boolean(!hasTotalRow && scrollTotalRows > 0 && maxRowSeen > 0 && scrollTotalRows > maxRowSeen);
 
     return {
       open,
       debit,
       credit,
+      totalPaidNet,
+      formattedTotalPaid: formatMoneyAmount(Math.max(0, totalPaidNet), currency, false),
       currency,
       isCredit,
       isDebt,
       isSettled,
+      noPostingsYet: false,
+      hasTotalRow,
+      hasMoreRows,
+      scrollTotalRows,
+      maxRowSeen,
       amount,
       formatted,
+      payments,
+      openItems,
+      lineItems,
+      fetchedFromSap: hasTotalRow || lineItems.length > 0,
     };
   }
 

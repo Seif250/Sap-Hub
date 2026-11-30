@@ -145,29 +145,46 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 # Open browser automatically
 Start-Process "http://localhost:$Port"
 
-while ($listener.IsListening) {
+# Shared thread-safe state & RAM static file cache (auto-invalidated by LastWriteTimeUtc.Ticks)
+$sharedState = [hashtable]::Synchronized(@{
+    lastSyncedCookie = ""
+    lastSyncedTime   = ""
+    latestFpl9Item   = $null
+    staticCache      = [System.Collections.Concurrent.ConcurrentDictionary[string, object]]::new()
+})
+
+$httpPool = [runspacefactory]::CreateRunspacePool(2, 16)
+$httpPool.Open()
+
+$handleHttpRequest = {
+    param($context, $scriptDir, $sharedState)
     try {
-        $context = $listener.GetContext()
         $req = $context.Request
         $res = $context.Response
 
         # Add CORS headers
         $res.Headers.Add("Access-Control-Allow-Origin", "*")
         $res.Headers.Add("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        $res.Headers.Add("Access-Control-Allow-Headers", "Content-Type, X-Sap-Cookie")
+        $res.Headers.Add("Access-Control-Allow-Headers", "Content-Type, X-Sap-Cookie, Authorization")
 
         if ($req.HttpMethod -eq "OPTIONS") {
             $res.StatusCode = 200
             $res.Close()
-            continue
+            return
         }
 
         $path = $req.Url.LocalPath
 
         if ($path -eq "/" -or $path -eq "/index.html") {
             $htmlPath = Join-Path $scriptDir "index.html"
-            if (Test-Path $htmlPath) {
-                $bytes = [System.IO.File]::ReadAllBytes($htmlPath)
+            if (Test-Path $htmlPath -PathType Leaf) {
+                $fi = [System.IO.FileInfo]::new($htmlPath)
+                $cKey = "$htmlPath|$($fi.LastWriteTimeUtc.Ticks)"
+                $bytes = $null
+                if (-not $sharedState.staticCache.TryGetValue($cKey, [ref]$bytes)) {
+                    $bytes = [System.IO.File]::ReadAllBytes($htmlPath)
+                    [void]$sharedState.staticCache.TryAdd($cKey, $bytes)
+                }
                 $res.ContentType = "text/html; charset=utf-8"
                 $res.Headers.Add("Cache-Control", "no-store, no-cache, must-revalidate")
                 $res.ContentLength64 = $bytes.Length
@@ -176,15 +193,16 @@ while ($listener.IsListening) {
                 $res.StatusCode = 404
             }
             $res.Close()
-            continue
+            return
         }
 
-        # Serve modular static assets (.js, .css, .json, .svg, .png) from sap-hub directory
+        # Serve modular static assets (.js, .css, .json, .svg, .png) from sap-hub directory with RAM cache
         $cleanRelPath = $path.TrimStart('/').Replace('/', '\')
         if ($cleanRelPath -and -not $cleanRelPath.StartsWith("api\") -and $cleanRelPath -notmatch "\.\.") {
             $staticFilePath = Join-Path $scriptDir $cleanRelPath
             if (Test-Path $staticFilePath -PathType Leaf) {
-                $ext = [System.IO.Path]::GetExtension($staticFilePath).ToLowerInvariant()
+                $fi = [System.IO.FileInfo]::new($staticFilePath)
+                $ext = $fi.Extension.ToLowerInvariant()
                 $contentType = switch ($ext) {
                     ".js"   { "application/javascript; charset=utf-8" }
                     ".css"  { "text/css; charset=utf-8" }
@@ -195,25 +213,18 @@ while ($listener.IsListening) {
                     ".ico"  { "image/x-icon" }
                     default { "application/octet-stream" }
                 }
-                $bytes = [System.IO.File]::ReadAllBytes($staticFilePath)
+                $cKey = "$staticFilePath|$($fi.LastWriteTimeUtc.Ticks)"
+                $bytes = $null
+                if (-not $sharedState.staticCache.TryGetValue($cKey, [ref]$bytes)) {
+                    $bytes = [System.IO.File]::ReadAllBytes($staticFilePath)
+                    [void]$sharedState.staticCache.TryAdd($cKey, $bytes)
+                }
                 $res.ContentType = $contentType
                 $res.Headers.Add("Cache-Control", "no-store, no-cache, must-revalidate")
                 $res.ContentLength64 = $bytes.Length
                 $res.OutputStream.Write($bytes, 0, $bytes.Length)
                 $res.Close()
-                continue
-            }
-        }
-
-        # Handle CORS headers for all /api/ requests (crucial for browser extension)
-        if ($path.StartsWith("/api/")) {
-            $res.Headers.Add("Access-Control-Allow-Origin", "*")
-            $res.Headers.Add("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            $res.Headers.Add("Access-Control-Allow-Headers", "Content-Type, Authorization")
-            if ($req.HttpMethod -eq "OPTIONS") {
-                $res.StatusCode = 200
-                $res.Close()
-                continue
+                return
             }
         }
 
@@ -224,7 +235,7 @@ while ($listener.IsListening) {
             $res.ContentLength64 = $bytes.Length
             $res.OutputStream.Write($bytes, 0, $bytes.Length)
             $res.Close()
-            continue
+            return
         }
 
         # -------------------------------------------------------------
@@ -242,8 +253,8 @@ while ($listener.IsListening) {
             if ($syncedCookie) {
                 $cookieFile = Join-Path $scriptDir "active_cookie.txt"
                 [System.IO.File]::WriteAllText($cookieFile, $syncedCookie, [System.Text.Encoding]::UTF8)
-                $script:lastSyncedCookie = $syncedCookie
-                $script:lastSyncedTime = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss")
+                $sharedState.lastSyncedCookie = $syncedCookie
+                $sharedState.lastSyncedTime = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss")
                 Write-Host "[Auto-Sync] Received fresh SAP cookies from Extension! (HasSession: $hasSession)" -ForegroundColor Green
             }
 
@@ -253,18 +264,18 @@ while ($listener.IsListening) {
             $res.ContentLength64 = $bytes.Length
             $res.OutputStream.Write($bytes, 0, $bytes.Length)
             $res.Close()
-            continue
+            return
         }
 
         if ($path -eq "/api/get-cookies") {
             $cookieContent = ""
-            if ($script:lastSyncedCookie) {
-                $cookieContent = $script:lastSyncedCookie
+            if ($sharedState.lastSyncedCookie) {
+                $cookieContent = [string]$sharedState.lastSyncedCookie
             } else {
                 $cookieFile = Join-Path $scriptDir "active_cookie.txt"
                 if (Test-Path $cookieFile) {
                     $cookieContent = [System.IO.File]::ReadAllText($cookieFile, [System.Text.Encoding]::UTF8)
-                    $script:lastSyncedCookie = $cookieContent
+                    $sharedState.lastSyncedCookie = $cookieContent
                 }
             }
 
@@ -274,7 +285,7 @@ while ($listener.IsListening) {
                 hasCookie = [bool]$cookieContent
                 hasSessionId = $hasSession
                 cookie = $cookieContent
-                updatedAt = $script:lastSyncedTime
+                updatedAt = $sharedState.lastSyncedTime
             }
             $json = $retObj | ConvertTo-Json -Compress
             $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
@@ -282,7 +293,7 @@ while ($listener.IsListening) {
             $res.ContentLength64 = $bytes.Length
             $res.OutputStream.Write($bytes, 0, $bytes.Length)
             $res.Close()
-            continue
+            return
         }
 
         # -------------------------------------------------------------
@@ -298,7 +309,6 @@ while ($listener.IsListening) {
             $trafficFile = Join-Path $trafficDir "traffic.jsonl"
 
             try {
-                # Auto-rotate traffic.jsonl if it exceeds 5 MB to prevent server freeze
                 if (Test-Path $trafficFile) {
                     $fInfo = Get-Item $trafficFile -ErrorAction SilentlyContinue
                     if ($fInfo -and $fInfo.Length -gt 5242880) {
@@ -311,9 +321,8 @@ while ($listener.IsListening) {
                 $statusStr = if ($item.status) { "Status $($item.status)" } else { "Outgoing" }
                 Write-Host "[SAP Traffic] $actionName - $statusStr ($($rawBody.Length) bytes)" -ForegroundColor Yellow
 
-                # Cache latest FPL9 Account Balance in memory for instant retrieval (0ms)
                 if (($item.url -and $item.url.Contains("webgui")) -or ($item.action -and $item.action.Contains("Account balance"))) {
-                    $script:latestFpl9Item = @{
+                    $sharedState.latestFpl9Item = @{
                         timestamp = $item.timestamp
                         action = $item.action
                         url = $item.url
@@ -321,7 +330,6 @@ while ($listener.IsListening) {
                     }
                 }
 
-                # Keep only compact entry in traffic.jsonl (avoid 800KB per line!)
                 $compactSnippet = if ($item.responseSnippet -and $item.responseSnippet.Length -gt 12000) {
                     if ($item.url -and $item.url.Contains("webgui")) { $item.responseSnippet } else { $item.responseSnippet.Substring(0, 12000) }
                 } else {
@@ -341,12 +349,11 @@ while ($listener.IsListening) {
                 $compactLine = $compactObj | ConvertTo-Json -Compress -Depth 4
                 [System.IO.File]::AppendAllText($trafficFile, $compactLine + "`n", [System.Text.Encoding]::UTF8)
 
-                # If fresh cookie attached, update active_cookie.txt
                 if ($item.cookie -and $item.cookie.Contains("SAP_SESSIONID")) {
                     $cookieFile = Join-Path $scriptDir "active_cookie.txt"
                     [System.IO.File]::WriteAllText($cookieFile, $item.cookie, [System.Text.Encoding]::UTF8)
-                    $script:lastSyncedCookie = $item.cookie
-                    $script:lastSyncedTime = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss")
+                    $sharedState.lastSyncedCookie = $item.cookie
+                    $sharedState.lastSyncedTime = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss")
                 }
             } catch {}
 
@@ -356,16 +363,13 @@ while ($listener.IsListening) {
             $res.ContentLength64 = $bytes.Length
             $res.OutputStream.Write($bytes, 0, $bytes.Length)
             $res.Close()
-            continue
+            return
         }
 
-        # -------------------------------------------------------------
-        # Live Recorder Inspection API (returns recent traffic for UI / Analyzer)
-        # -------------------------------------------------------------
         if ($path -eq "/api/recorder/recent") {
             $recent = @()
-            if ($script:latestFpl9Item) {
-                $recent += $script:latestFpl9Item
+            if ($sharedState.latestFpl9Item) {
+                $recent += $sharedState.latestFpl9Item
             }
             $json = @{ ok = $true; total = $recent.Count; items = $recent } | ConvertTo-Json -Depth 4 -Compress
             $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
@@ -373,7 +377,7 @@ while ($listener.IsListening) {
             $res.ContentLength64 = $bytes.Length
             $res.OutputStream.Write($bytes, 0, $bytes.Length)
             $res.Close()
-            continue
+            return
         }
 
         if ($path -eq "/api/recorder/clear" -and $req.HttpMethod -eq "POST") {
@@ -388,7 +392,7 @@ while ($listener.IsListening) {
             $res.ContentLength64 = $bytes.Length
             $res.OutputStream.Write($bytes, 0, $bytes.Length)
             $res.Close()
-            continue
+            return
         }
 
         if ($path -eq "/api/sap" -and $req.HttpMethod -eq "POST") {
@@ -403,15 +407,14 @@ while ($listener.IsListening) {
             $postBody = [string]$payload.body
             $referer = if ($payload.referer) { [string]$payload.referer } else { "https://prd-sap.sms.britishcouncil.org/sap/bc/webdynpro/sap/z_her_wa_student?WDCONFIGURATIONID=Z_HER_AC_STUDENT" }
 
-            # Auto-fallback to in-memory synced cookie first (0ms), then disk file
             if (-not $cookie) {
-                if ($script:lastSyncedCookie) {
-                    $cookie = $script:lastSyncedCookie
+                if ($sharedState.lastSyncedCookie) {
+                    $cookie = [string]$sharedState.lastSyncedCookie
                 } else {
                     $cookieFile = Join-Path $scriptDir "active_cookie.txt"
                     if (Test-Path $cookieFile) {
                         $cookie = [System.IO.File]::ReadAllText($cookieFile, [System.Text.Encoding]::UTF8)
-                        $script:lastSyncedCookie = $cookie
+                        $sharedState.lastSyncedCookie = $cookie
                     }
                 }
             }
@@ -512,16 +515,39 @@ while ($listener.IsListening) {
             $res.ContentLength64 = $outBytes.Length
             $res.OutputStream.Write($outBytes, 0, $outBytes.Length)
             $res.Close()
-            continue
+            return
         }
 
         $res.StatusCode = 404
         $res.Close()
     } catch {
-        if ($_.Exception.Message -match "network name is no longer available|connection was closed|operation was aborted|client disconnected") {
-            # Browser refreshed or client closed connection before response finished writing - safe to ignore
-        } else {
-            Write-Host "Server loop error: $_" -ForegroundColor Red
+        if ($_.Exception.Message -notmatch "network name is no longer available|connection was closed|operation was aborted|client disconnected") {
+            Write-Host "Worker request error: $_" -ForegroundColor Red
+        }
+    }
+}
+
+$activeJobs = New-Object System.Collections.Generic.List[object]
+
+while ($listener.IsListening) {
+    try {
+        $context = $listener.GetContext()
+        # Clean up finished runspace jobs so memory never grows
+        for ($ji = $activeJobs.Count - 1; $ji -ge 0; $ji--) {
+            if ($activeJobs[$ji].Handle.IsCompleted) {
+                try { $activeJobs[$ji].Ps.EndInvoke($activeJobs[$ji].Handle) } catch {}
+                try { $activeJobs[$ji].Ps.Dispose() } catch {}
+                $activeJobs.RemoveAt($ji)
+            }
+        }
+        $reqPs = [powershell]::Create()
+        $reqPs.RunspacePool = $httpPool
+        [void]$reqPs.AddScript($handleHttpRequest).AddArgument($context).AddArgument($scriptDir).AddArgument($sharedState)
+        $asyncHandle = $reqPs.BeginInvoke()
+        $activeJobs.Add([pscustomobject]@{ Ps = $reqPs; Handle = $asyncHandle })
+    } catch {
+        if ($_.Exception.Message -notmatch "network name is no longer available|connection was closed|operation was aborted|client disconnected") {
+            Write-Host "Server accept loop error: $_" -ForegroundColor Red
         }
     }
 }

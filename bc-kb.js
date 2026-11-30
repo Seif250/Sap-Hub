@@ -462,16 +462,31 @@
   }
 
   const NEXT_LEVEL_MAP = {
+    "Early Years 1": "Early Years 2 (Ducks)",
     "Early Years 2": "Early Years 3",
+    "Early Years 2 (Ducks)": "Early Years 3 (Owls)",
     "Early Years 3": "Starter A",
+    "Early Years 3 (Owls)": "LP Starter A",
     "Starter A": "Starter B",
+    "LP Starter A": "LP Starter B",
     "Starter B": "Primary Plus 1",
+    "LP Starter B": "LP Primary Plus 1",
+    "UP Starter B": "UP Primary Plus 1",
     "Primary Plus 1": "Primary Plus 2",
+    "LP Primary Plus 1": "LP Primary Plus 2",
+    "UP Primary Plus 1": "UP Primary Plus 2",
     "Primary Plus 2": "Primary Plus 3",
+    "LP Primary Plus 2": "LP Primary Plus 3",
+    "UP Primary Plus 2": "UP Primary Plus 3",
     "Primary Plus 3": "Primary Plus 4",
+    "LP Primary Plus 3": "Primary Plus 4",
+    "UP Primary Plus 3": "UP Primary Plus 4",
     "Primary Plus 4": "Primary Plus 5",
+    "UP Primary Plus 4": "UP Primary Plus 5",
     "Primary Plus 5": "Primary Plus 6",
+    "UP Primary Plus 5": "UP Primary Plus 6",
     "Primary Plus 6": "Secondary Plus A1",
+    "UP Primary Plus 6": "Secondary Plus A1",
     "Secondary Plus A1": "Secondary Plus A2",
     "Secondary Plus A2": "Secondary Plus B1.2",
     "Secondary Plus B1.2": "Secondary Plus B2.2",
@@ -945,30 +960,33 @@
     if (/\b(?:ey3|early[\s-]*years[\s-]*3|owls)\b/i.test(s)) return "Early Years 3";
 
     // Starters
-    if (/\b(?:starter[\s-]*a|starters[\s-]*a|sta)\b/i.test(s)) return "Starter A";
-    if (/\b(?:starter[\s-]*b|starters[\s-]*b|stb)\b/i.test(s)) return "Starter B";
+    if (/\b(?:up[\s-]*starter[\s-]*b?|lp[\s-]*starter[\s-]*b|starter[\s-]*b|starters[\s-]*b|pstb|stb)\b/i.test(s)) return "Starter B";
+    if (/\b(?:lp[\s-]*starter[\s-]*a?|starter[\s-]*a|starters[\s-]*a|psta|sta)\b/i.test(s)) return "Starter A";
+
+    // Primary Plus 1..6 (including LP 1..3, LP +1..3, UP 1..6, UP +1..6, Primary +1..6, P+1..6, PP1..6)
+    const ppNumM =
+      s.match(/\b(?:(?:lp|up)[\s-]*)?(?:primary[\s-]*plus|pri[\s-]*plus|pplus|primary|pp|p)[\s-+]*([1-6])\b/i) ||
+      s.match(/\b(?:lprimary|lower[\s-]*primary|lp)[\s-+]*([1-3])\b/i) ||
+      s.match(/\b(?:uprimary|upper[\s-]*primary|up)[\s-+]*([1-6])\b/i);
+    if (ppNumM) return `Primary Plus ${ppNumM[1]}`;
 
     // Primary Plus 1 (Camels)
-    if (/\b(?:pp1|priplus1|priplus[\s-]*1|primary[\s-]*plus[\s-]*1|camels)\b/i.test(s)) return "Primary Plus 1";
+    if (/\bcamels\b/i.test(s)) return "Primary Plus 1";
 
     // Primary Plus 2 & 3 (Crocodiles) — Crocodiles covers BOTH PP2 & PP3 in Summer
-    if (/\b(?:pp3|priplus3|priplus[\s-]*3|primary[\s-]*plus[\s-]*3)\b/i.test(s)) return "Primary Plus 3";
     if (/\b(?:crocodiles)\b/i.test(s)) {
-      if (/\b(?:pp3|primary[\s-]*plus[\s-]*3)\b/i.test(ctx)) return "Primary Plus 3";
+      if (/\b(?:pp3|primary[\s-]*plus[\s-]*3|(?:lp|up)[\s-+]*3)\b/i.test(ctx)) return "Primary Plus 3";
       return "Primary Plus 2";
     }
-    if (/\b(?:pp2|priplus2|priplus[\s-]*2|primary[\s-]*plus[\s-]*2)\b/i.test(s)) return "Primary Plus 2";
 
     // Primary Plus 4 & 5 (Eagles) — Eagles covers BOTH PP4 & PP5 in Summer
-    if (/\b(?:pp5|priplus5|priplus[\s-]*5|primary[\s-]*plus[\s-]*5)\b/i.test(s)) return "Primary Plus 5";
     if (/\b(?:eagles)\b/i.test(s)) {
-      if (/\b(?:pp5|primary[\s-]*plus[\s-]*5)\b/i.test(ctx)) return "Primary Plus 5";
+      if (/\b(?:pp5|primary[\s-]*plus[\s-]*5|up[\s-+]*5)\b/i.test(ctx)) return "Primary Plus 5";
       return "Primary Plus 4";
     }
-    if (/\b(?:pp4|priplus4|priplus[\s-]*4|primary[\s-]*plus[\s-]*4)\b/i.test(s)) return "Primary Plus 4";
 
     // Primary Plus 6 (Whales)
-    if (/\b(?:pp6|priplus6|priplus[\s-]*6|primary[\s-]*plus[\s-]*6|whales)\b/i.test(s)) return "Primary Plus 6";
+    if (/\bwhales\b/i.test(s)) return "Primary Plus 6";
 
     // Upper Secondary Plus A1 (Winter + Summer: US Elementary, USElem, USEC-EL, USA1, CTS-USA1, AIS-USA1)
     if (/\b(?:upper[\s-]*secondary[\s-]*plus[\s-]*a1|upper[\s-]*secondary[\s-]*a1|usec(?:ondary)?[\s-]*plus[\s-]*a1|usecplus[\s-]*a1|usa1|usec[\s-]*elem(?:entary)?|u?s[\s-]*elem(?:entary)?|usec[\s-]*el)\b/i.test(s)) return "Upper Secondary Plus A1";
@@ -983,10 +1001,10 @@
     if (/\b(?:lower[\s-]*secondary[\s-]*plus[\s-]*a2|lower[\s-]*secondary[\s-]*a2|lsec(?:ondary)?[\s-]*plus[\s-]*a2|lsecplus[\s-]*a2|secondary[\s-]*plus[\s-]*a2|secplus[\s-]*a2|lsa2|sa2|sec[\s-]*pi|lower[\s-]*secondary[\s-]*pre[\s-]*int(?:ermediate)?(?:\+)?|secondary[\s-]*pre[\s-]*int(?:ermediate)?(?:\+)?|sec[\s-]*pre[\s-]*int(?:ermediate)?(?:\+)?)\b/i.test(s)) return "Secondary Plus A2";
 
     // Upper Secondary Plus B2.1
-    if (/\b(?:upper[\s-]*secondary[\s-]*plus[\s-]*b2\.1|usec(?:ondary)?[\s-]*plus[\s-]*b2\.1|usecplus[\s-]*b2\.1|usb2\.1|usa[\s-]*b2\.1)\b/i.test(s)) return "Upper Secondary Plus B2.1";
+    if (/\b(?:upper[\s-]*secondary[\s-]*plus[\s-]*b2(?:\.1)?|upper[\s-]*secondary[\s-]*b2(?:\.1)?|usec(?:ondary)?[\s-]*plus[\s-]*b2(?:\.1)?|usecplus[\s-]*b2(?:\.1)?|usb2(?:\.1)?|us[\s-]*b2(?:\.1)?|usa[\s-]*b2\.1)\b/i.test(s)) return "Upper Secondary Plus B2.1";
 
     // Upper Secondary Plus B1.1
-    if (/\b(?:upper[\s-]*secondary[\s-]*plus[\s-]*b1\.1|usec(?:ondary)?[\s-]*plus[\s-]*b1\.1|usecplus[\s-]*b1\.1|usb1\.1|usa[\s-]*b1\.1)\b/i.test(s)) return "Upper Secondary Plus B1.1";
+    if (/\b(?:upper[\s-]*secondary[\s-]*plus[\s-]*b1(?:\.1)?|upper[\s-]*secondary[\s-]*b1(?:\.1)?|usec(?:ondary)?[\s-]*plus[\s-]*b1(?:\.1)?|usecplus[\s-]*b1(?:\.1)?|usb1(?:\.1)?|us[\s-]*b1(?:\.1)?|usa[\s-]*b1\.1)\b/i.test(s)) return "Upper Secondary Plus B1.1";
 
     // Upper Secondary Summer: US Intermediate+ covers BOTH B1.1 & B2.1
     if (/\b(?:u?s[\s-]*int(?:ermediate)?(?:\+)?|usec[\s-]*int(?:ermediate)?(?:\+)?|upper[\s-]*secondary[\s-]*int(?:ermediate)?(?:\+)?)\b/i.test(s)) {
@@ -995,10 +1013,10 @@
     }
 
     // Lower Secondary Plus B2.2
-    if (/\b(?:lower[\s-]*secondary[\s-]*plus[\s-]*b2\.2|secondary[\s-]*plus[\s-]*b2\.2|lsecplus[\s-]*b2\.2|secplus[\s-]*b2\.2|secb2\.2)\b/i.test(s)) return "Secondary Plus B2.2";
+    if (/\b(?:lower[\s-]*secondary[\s-]*plus[\s-]*b2(?:\.2)?|lower[\s-]*secondary[\s-]*b2(?:\.2)?|secondary[\s-]*plus[\s-]*b2(?:\.2)?|lsecplus[\s-]*b2(?:\.2)?|secplus[\s-]*b2(?:\.2)?|l?sec[\s-]*b2(?:\.2)?|l?sb2(?:\.2)?)\b/i.test(s)) return "Secondary Plus B2.2";
 
     // Lower Secondary Plus B1.2
-    if (/\b(?:lower[\s-]*secondary[\s-]*plus[\s-]*b1\.2|secondary[\s-]*plus[\s-]*b1\.2|lsecplus[\s-]*b1\.2|secplus[\s-]*b1\.2|secb1\.2)\b/i.test(s)) return "Secondary Plus B1.2";
+    if (/\b(?:lower[\s-]*secondary[\s-]*plus[\s-]*b1(?:\.2)?|lower[\s-]*secondary[\s-]*b1(?:\.2)?|secondary[\s-]*plus[\s-]*b1(?:\.2)?|lsecplus[\s-]*b1(?:\.2)?|secplus[\s-]*b1(?:\.2)?|l?sec[\s-]*b1(?:\.2)?|l?sb1(?:\.2)?)\b/i.test(s)) return "Secondary Plus B1.2";
 
     // Lower Secondary Summer: Secondary Intermediate+ covers BOTH B1.2 & B2.2
     if (/\b(?:sec(?:ondary)?[\s-]*int(?:ermediate)?(?:\+)?|lower[\s-]*secondary[\s-]*int(?:ermediate)?(?:\+)?)\b/i.test(s)) {
@@ -1009,7 +1027,14 @@
     // Upper Secondary Plus C1.1 (Winter + Summer US C1)
     if (/\b(?:upper[\s-]*secondary[\s-]*plus[\s-]*c1(?:\.1)?|usec(?:ondary)?[\s-]*plus[\s-]*c1(?:\.1)?|usecplus[\s-]*c1(?:\.1)?|u?sc1(?:\.1)?|u?s[\s-]*c1|upper[\s-]*secondary[\s-]*c1|secondary[\s-]*c1)\b/i.test(s)) return "Upper Secondary Plus C1.1";
 
-    // Standalone CEFR level in SAP header (e.g. "A1", "A2", "B1", "B2", "C1")
+    // Standalone CEFR level in SAP header or Note (e.g. "A0", "A1", "A2", "B1", "B2", "C1")
+    // Respect Primary age bracket (6–11y) vs Lower Secondary (12–14y) vs Upper Secondary (15–17y)
+    if (ageYears != null && ageYears >= 6 && ageYears <= 11) {
+      if (/^\s*a0\s*$/i.test(s)) return ageYears >= 9 ? "Starter B" : "Starter A";
+      if (/^\s*a1\s*$/i.test(s)) return "Primary Plus 1";
+      if (/^\s*a2\s*$/i.test(s)) return ageYears >= 9 ? "Primary Plus 4" : "Primary Plus 3";
+      if (/^\s*b1(?:\.[12])?\s*$/i.test(s)) return ageYears >= 10 ? "Primary Plus 5" : "Primary Plus 4";
+    }
     const isUpper = (ageYears != null && ageYears >= 15) || /\b(?:upper|usec|us)\b/i.test(ctx);
     if (/^\s*a1\s*$/i.test(s)) return isUpper ? "Upper Secondary Plus A1" : "Secondary Plus A1";
     if (/^\s*a2\s*$/i.test(s)) return isUpper ? "Upper Secondary Plus A2" : "Secondary Plus A2";
@@ -1111,65 +1136,153 @@
    */
   function calculateAdultProgression(profile, bookings = [], now = new Date()) {
     const rawLvl = String((profile && profile.level) || "").trim();
-    const rawNotes = [
-      profile && profile.detectedLevelFromNotes,
-      profile && profile.notesAndHolds && profile.notesAndHolds.join(" "),
-      profile && profile.studentNotes,
-      profile && Array.isArray(profile.notesList) ? profile.notesList.map((n) => `${n.title || ""} ${n.text || ""}`).join(" ") : "",
-    ].filter(Boolean).join(" ");
+    // Sort newest notes first so we NEVER mix an old Beginner A note with a newer Beginner C / A1 / B1 note!
+    const sortedProfileNotes = (profile && Array.isArray(profile.notesList) ? profile.notesList.slice() : []).sort((a, b) => {
+      const dtA = parseFlexibleDate(a.createdOn)?.getTime() || 0;
+      const dtB = parseFlexibleDate(b.createdOn)?.getTime() || 0;
+      return dtB - dtA;
+    });
+    const newestNoteWithLevel = sortedProfileNotes.find((n) => n.detectedLevel && !/^Beginner\s*\(A0\)$|^A0$/i.test(n.detectedLevel) && !n.isNoLevel) || null;
+    const newestNoteTime = newestNoteWithLevel ? (parseFlexibleDate(newestNoteWithLevel.createdOn)?.getTime() || 0) : 0;
+    const newestNoteLevelStr = (newestNoteWithLevel && newestNoteWithLevel.detectedLevel) || String((profile && profile.detectedLevelFromNotes) || "").trim();
 
     // Check if any note mentions Beg E (rare case for Level E complimentary / special note)
+    const rawNotes = [
+      newestNoteLevelStr,
+      ...sortedProfileNotes.map((n) => `${n.text || ""} ${n.title || ""}`),
+      profile && profile.notesAndHolds && profile.notesAndHolds.join(" "),
+      profile && profile.studentNotes,
+    ].filter(Boolean).join(" ");
     const hasBegENote = /\b(?:beg(?:inner)?|level)[\s\-_]*e\b/i.test(rawNotes);
 
     // Helper to extract Beginner level letter (A, B, C, D, E) from a string
+    // NOTE: Do NOT treat generic SAP header "A0" as an explicit "Beg A" placement!
     const parseBegLevel = (str) => {
       const s = String(str || "");
       const m = s.match(/\b(?:BEG(?:INNER)?|LEVEL)[\s\-_]*([A-E])\b/i) || s.match(/\bBeg\s+([A-E])\b/i);
       if (m) return `Beg ${m[1].toUpperCase()}`;
-      if (/\bA0\b/i.test(s)) return "Beg A";
       return null;
     };
 
-    // 1. Scan student's booking history for Beginner courses
+    const parseAdultCefrOrIelts = (str) => {
+      const s = String(str || "");
+      if (/\bielts\b/i.test(s)) return "IELTS";
+      const cm = s.match(/\b(?:BCE\s*)?([A-C][12])(?:\.[12])?\b/i);
+      if (cm && !/primary|secondary|starter|early\s*years/i.test(s)) return `BCE ${cm[1].toUpperCase()}`;
+      return null;
+    };
+
+    const begRank = (lvl) => {
+      const m = String(lvl || "").match(/\bBeg\s+([A-E])\b/i);
+      return m ? m[1].toUpperCase().charCodeAt(0) - 64 : 99;
+    };
+
+    const extractTermNum = (str) => {
+      const m = String(str || "").match(/\b(?:Term\s*|T)(\d{1,2})\b/i);
+      return m ? parseInt(m[1], 10) : 999;
+    };
+
+    // 1. Scan student's booking history for Beginner courses AND bundled BCE courses
     const parsedBegBookings = [];
+    const activeBceBookings = [];
+    let hasAnyNonConsultCourse = false;
     (bookings || []).forEach((b) => {
       const desc = `${b.courseCode || ""} ${b.courseDescription || ""} ${b.className || ""}`;
       const status = String(b.status || "").trim();
       if (/ylcon|adcon|consultation|placement|\bpt\b/i.test(desc)) return;
       if (/cancel/i.test(status)) return;
 
+      const isPassed = /completed\s+with\s+success/i.test(status) ||
+        (/complet/i.test(status) && !/fail|cancel|withdr/i.test(status));
+      const isBooked = /(?:booked|prebook|reserv)/i.test(status) && !isPassed;
+      const isPrebookedOnly = /(?:prebook|reserv)/i.test(status) && !/^booked$/i.test(status);
+      if (isPassed || isBooked) hasAnyNonConsultCourse = true;
+
       const lvl = parseBegLevel(desc) || parseBegLevel(b.courseDescription) || parseBegLevel(b.className);
       if (lvl || /AD Beg|Beginner/i.test(desc)) {
         const detectedLvl = lvl || "Beg A";
-        const isPassed = /completed\s+with\s+success/i.test(status) ||
-          (/complet/i.test(status) && !/fail|cancel|withdr/i.test(status));
-        const isBooked = /booked/i.test(status) && !isPassed;
+        const tNum = extractTermNum(`${desc} ${b.session || ""}`);
         parsedBegBookings.push({
           raw: b,
           level: detectedLvl,
+          levelRank: begRank(detectedLvl),
+          termNum: tNum,
+          termText: tNum < 999 ? `T${tNum}` : "",
           status,
           isPassed,
           isBooked,
+          isPrebookedOnly,
           bookingDate: b.bookingDate,
           dt: parseFlexibleDate(b.bookingDate) || parseFlexibleDate(b.startDate) || new Date(0),
+        });
+      } else if (isBooked && /\bBCE\b|British\s+Council\s+English/i.test(desc)) {
+        const credM = desc.match(/\b(\d{1,2})\s*L\b/i);
+        const monM = desc.match(/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s*(\d{2,4})\b/i);
+        activeBceBookings.push({
+          raw: b,
+          credits: credM ? parseInt(credM[1], 10) : 0,
+          monthLabel: monM ? `${monM[1]} ${monM[2].slice(-2)}` : "",
+          status,
+          isPrebookedOnly,
+          startDt: parseFlexibleDate(b.actualStartDate || b.start || (String(b.session || "").match(/(\d{2}\.\d{2}\.\d{4})/)?.[1] || "")) || new Date(0),
         });
       }
     });
 
-    // Sort newest booking first
-    parsedBegBookings.sort((a, b) => b.dt.getTime() - a.dt.getTime());
+    activeBceBookings.sort((a, b) => a.startDt.getTime() - b.startDt.getTime());
+    const totalActiveBceCredits = activeBceBookings.reduce((sum, x) => sum + (x.credits || 0), 0);
+    const bceMonthsStr = activeBceBookings.map((x) => x.monthLabel).filter(Boolean).join(", ");
+    const activeBceSummary = activeBceBookings.length > 0
+      ? `${totalActiveBceCredits ? `${totalActiveBceCredits}L ` : ""}BCE${bceMonthsStr ? ` (${bceMonthsStr})` : ""}`
+      : "";
 
-    // Check if student is in Beginner or Advanced English
-    const profileBegLevel = parseBegLevel(rawLvl) || parseBegLevel(rawNotes);
+    const levelAudit = {
+      headerLevel: (profile && profile.outsideLevel) || "—",
+      noteLevel: (newestNoteWithLevel && newestNoteWithLevel.detectedLevel) || (profile && profile.detectedLevelFromNotes) || "",
+      noteDate: (newestNoteWithLevel && newestNoteWithLevel.createdOn) || (profile && profile.detectedLevelDate) || "",
+      recLevel: (profile && profile.latestRecLevel) || "",
+      recDate: (profile && profile.latestRecDate) || "",
+    };
+
+    // Sort newest booking first; when multiple multi-term Beginner classes are booked on the same day
+    // (e.g. Beg B T4 + Beg C T5 + Beg D T6), put the EARLIEST starting level/term FIRST (Beg B -> Beg C -> Beg D)!
+    parsedBegBookings.sort((a, b) => {
+      const timeDiff = b.dt.getTime() - a.dt.getTime();
+      if (timeDiff !== 0) return timeDiff;
+      if (a.termNum !== b.termNum) return a.termNum - b.termNum;
+      return a.levelRank - b.levelRank;
+    });
+
+    const activeBegBookingsChronological = parsedBegBookings
+      .filter((b) => b.isBooked)
+      .slice()
+      .sort((a, b) => {
+        if (a.termNum !== b.termNum && a.termNum < 999 && b.termNum < 999) return a.termNum - b.termNum;
+        if (a.levelRank !== b.levelRank) return a.levelRank - b.levelRank;
+        return a.dt.getTime() - b.dt.getTime();
+      });
+
+    // Check if student is in Beginner or Advanced English (respecting newest Note override to CEFR A1–C2 / IELTS!)
+    const latestBegBookingTime = parsedBegBookings[0] ? parsedBegBookings[0].dt.getTime() : 0;
+    const explicitGeneralFromNoteOrProfile = parseAdultCefrOrIelts(newestNoteLevelStr) || parseAdultCefrOrIelts(rawLvl);
+    const noteMovedAdultToGeneral = Boolean(
+      explicitGeneralFromNoteOrProfile &&
+      (!parsedBegBookings.length || (newestNoteTime > 0 && newestNoteTime >= latestBegBookingTime))
+    );
+
+    const noteBegLevel = parseBegLevel(newestNoteLevelStr);
+    const profileBegLevel = noteBegLevel || parseBegLevel(rawLvl);
     const hasAnyBegBooking = parsedBegBookings.length > 0;
-    const isBeginner = Boolean(profileBegLevel || hasAnyBegBooking || /^A0\b/i.test(rawLvl));
+    const isBeginner = !noteMovedAdultToGeneral && Boolean(profileBegLevel || hasAnyBegBooking);
 
     if (isBeginner) {
       const passedBookings = parsedBegBookings.filter((b) => b.isPassed);
-      const activeBooking = parsedBegBookings.find((b) => b.isBooked);
-
-      // Check which levels have been passed with success
-      const passedSet = new Set(passedBookings.map((b) => b.level));
+      const latestPassedTime = passedBookings[0] ? passedBookings[0].dt.getTime() : 0;
+      const activeBooking = activeBegBookingsChronological[0] || null;
+      const activeLevelsSummary = Array.from(new Set(activeBegBookingsChronological.map((b) => b.level))).join(" → ");
+      // If an Advising/OLC Note is strictly newer than any old passed Beginner course, follow the new Note placement!
+      const noteOverridesOldPassed = Boolean(noteBegLevel && newestNoteTime > 0 && newestNoteTime > latestPassedTime);
+      const passedSet = noteOverridesOldPassed ? new Set() : new Set(passedBookings.map((b) => b.level));
       let currentLevel = profileBegLevel || (activeBooking ? activeBooking.level : (passedBookings[0] ? passedBookings[0].level : "Beg A"));
       let recommendedBookingLevel = currentLevel;
       let isUpgradeReadyNow = false;
@@ -1235,10 +1348,41 @@
         advisorNoteAr = `المستوى المسجل هو ${currentLevel}. يلزم النجاح واجتياز المستوى للانتقال للمستوى التالي.`;
       }
 
-      // If student is currently active/booked in the next level, they are already taking it
+      // If student is currently active/booked in Beginner levels:
+      // 1) Keep `currentLevel` = their actual current starting level (e.g. Beg A for Momen, Beg B for Yasser)
+      // 2) Set `recommendedBookingLevel` = the NEXT unbooked level after their highest enrolled/passed Beginner level
+      //    so opening Schedules & Registration pre-selects the next unbooked step instead of an already-booked class!
       if (activeBooking && activeBooking.level === recommendedBookingLevel) {
         isUpgradeReadyNow = false;
         currentLevel = activeBooking.level;
+      }
+
+      const enrolledSteps = activeBegBookingsChronological.map((b) => ({
+        level: b.level,
+        termText: b.termText || "",
+        status: b.status,
+        isPrebooked: Boolean(b.isPrebookedOnly),
+      }));
+
+      if (activeBegBookingsChronological.length > 0) {
+        const highestEnrolled = activeBegBookingsChronological.reduce(
+          (maxB, curB) => (curB.levelRank > maxB.levelRank ? curB : maxB),
+          activeBegBookingsChronological[0]
+        );
+        const stepAfterHighest =
+          highestEnrolled.level === "Beg E"
+            ? "BCE A1"
+            : highestEnrolled.level === "Beg D"
+              ? (hasBegENote ? "Beg E" : "BCE A1")
+              : (NEXT_LEVEL_MAP[highestEnrolled.level] || highestEnrolled.level);
+        recommendedBookingLevel = stepAfterHighest === "A1" ? "BCE A1" : stepAfterHighest;
+        nextLevel = recommendedBookingLevel;
+
+        if (activeBegBookingsChronological.length > 1 || activeBceSummary) {
+          const chainText = `${activeLevelsSummary}${activeBceSummary ? ` + ${activeBceSummary}` : ""}`;
+          advisorNoteEn = `Starting at ${currentLevel} · Enrolled bundle: ${chainText}. Next unbooked step: ${recommendedBookingLevel}.`;
+          advisorNoteAr = `المستوى الحالي للبداية هو ${currentLevel} · المسار المحجوز حالياً: (${chainText}). الخطوة التالية غير المحجوزة بعد الباقة: ${recommendedBookingLevel}.`;
+        }
       }
 
       return {
@@ -1256,6 +1400,12 @@
         totalEffectiveProjected: 0,
         passedBookings,
         activeBooking,
+        activeLevelsSummary,
+        enrolledSteps,
+        activeBceBookings,
+        activeBceSummary,
+        totalActiveBceCredits,
+        levelAudit,
         hasBegENote,
         advisorNoteEn,
         advisorNoteAr,
@@ -1270,10 +1420,19 @@
 
     // 2. Adult Advanced / General English (A1, A2, B1, B2, C1, C2)
     // Rule: "ملهوش عدد محاضرات او ترمات او اي حاجه و مش هنقترح ليه اي ليفل جديد انت بس اقراء المكتوب"
-    // Just read whatever level is written on their record!
-    const cefrMatch = rawLvl.match(/\b([A-C][12])(?:\.[12])?\b/i) || rawNotes.match(/\b([A-C][12])(?:\.[12])?\b/i);
+    // If an Adult student is unplaced (no explicit level in Notes/Profile and 0 course bookings), return null — NEVER invent a level!
+    const hasExplicitAdultLevel = Boolean(
+      explicitGeneralFromNoteOrProfile ||
+      (rawLvl && !/^(?:no\s*level|a0\b|beginner\s*\(a0\)|pending\s*pt|checking)/i.test(rawLvl) && !/\(a0\)/i.test(rawLvl))
+    );
+    if (!hasExplicitAdultLevel && activeBceBookings.length === 0 && !hasAnyNonConsultCourse) {
+      return null;
+    }
+
+    const preferredAdultRaw = explicitGeneralFromNoteOrProfile || (hasExplicitAdultLevel ? rawLvl : "");
+    const cefrMatch = preferredAdultRaw.match(/\b([A-C][12])(?:\.[12])?\b/i) || rawLvl.match(/\b([A-C][12])(?:\.[12])?\b/i);
     const cefr = cefrMatch ? cefrMatch[1].toUpperCase() : "";
-    let generalLevel = rawLvl;
+    let generalLevel = explicitGeneralFromNoteOrProfile || rawLvl;
     if (/primary|secondary|starter|early\s*years/i.test(rawLvl)) {
       // YL level on adult record -> CEFR equivalent in BCE
       generalLevel = cefr ? `BCE ${cefr}` : "British Council English";
@@ -1295,8 +1454,16 @@
       isUpgradeReadyAfterPrebooked: false,
       totalEffectiveBooked: 0,
       totalEffectiveProjected: 0,
-      advisorNoteEn: "Adult General English: Level determined directly from official record.",
-      advisorNoteAr: "اللغة الإنجليزية للكبار: المستوى محدد مباشرة حسب السجل دون مقترح ليفل إضافي.",
+      activeBceBookings,
+      activeBceSummary,
+      totalActiveBceCredits,
+      levelAudit,
+      advisorNoteEn: levelAudit.noteLevel
+        ? `Adult General English (${generalLevel}): Read directly from SAP Note${levelAudit.noteDate ? ` (${levelAudit.noteDate})` : ""}.`
+        : "Adult General English: Level determined directly from official SAP record.",
+      advisorNoteAr: levelAudit.noteLevel
+        ? `اللغة الإنجليزية للكبار (${generalLevel}): تم قراءة المستوى مباشرة من ملاحظات SAP${levelAudit.noteDate ? ` (${levelAudit.noteDate})` : ""} دون اقتراح ليفل جديد.`
+        : "اللغة الإنجليزية للكبار: المستوى محدد مباشرة حسب السجل الرسمي دون اقتراح ليفل إضافي.",
       winterBooked: [],
       winterProjected: [],
       summerBooked: [],
@@ -1325,7 +1492,7 @@
           currentAcademicAge: (ageInfo && ageInfo.years) || currentAcademicAge || 18,
           isUpgradeReady: false,
         });
-        if (ageTransition && ageTransition.hasAgedUp) {
+        if (adultProg && ageTransition && ageTransition.hasAgedUp) {
           adultProg.ageTransition = ageTransition;
         }
       }
@@ -1718,10 +1885,19 @@
       advisorNoteAr = ovNoteAr + advisorNoteAr;
     }
 
+    const ylLevelAudit = {
+      headerLevel: (profile && profile.outsideLevel) || "—",
+      noteLevel: (profile && profile.detectedLevelFromNotes) || "",
+      noteDate: (profile && profile.detectedLevelDate) || "",
+      recLevel: (profile && profile.latestRecLevel) || "",
+      recDate: (profile && profile.latestRecDate) || "",
+    };
+
     return {
       targetLevel,
       nextLevel,
       overriddenByNewerRecord,
+      levelAudit: ylLevelAudit,
       currentAcademicYear,
       currentPeriodTerm,
       nextPeriodTerm,
@@ -1756,7 +1932,7 @@
    */
   function mapSapLevelToCurriculum(sapLevel, ageInfo) {
     const raw = (sapLevel || "").trim();
-    if (!raw || raw.toLowerCase().includes("no level")) {
+    if (!raw || /no\s*level|^a0(\s|$)|\(a0\)|^pending\s*pt/i.test(raw)) {
       return { hasAssignedLevel: false, rawLevel: "No level assigned", winterStream: null, summerEquivalent: null };
     }
 
@@ -1890,7 +2066,13 @@
     const progression = calculateAcademicProgression(profile, bookings, now);
     const effectiveCurriculumLevel = (progression && progression.targetLevel) || (profile ? profile.level : "");
     const levelInfo = mapSapLevelToCurriculum(effectiveCurriculumLevel, ageInfo);
-    const ptExemptOrDone = isEarlyYears || levelInfo.hasAssignedLevel || hasValidRecentPT || completedCourses.length > 0;
+    const hasCompletedPTWithoutLevel = Boolean(
+      !isEarlyYears &&
+      !levelInfo.hasAssignedLevel &&
+      completedCourses.length === 0 &&
+      consultations.some((c) => /complet/i.test(c.status || "") && !/cancel|fail/i.test(c.status || ""))
+    );
+    const ptExemptOrDone = isEarlyYears || levelInfo.hasAssignedLevel || hasValidRecentPT || hasCompletedPTWithoutLevel || completedCourses.length > 0;
 
     return {
       ageInfo,
@@ -1905,6 +2087,7 @@
       daysSinceLastPT,
       isEarlyYears,
       hasValidRecentPT,
+      hasCompletedPTWithoutLevel,
       ptRequired: !ptExemptOrDone,
       isReturningStudent,
       eligibleForReRegDiscount,

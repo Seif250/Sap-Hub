@@ -341,10 +341,52 @@
     </div>`;
   }
 
-  // Compact academic progression card (used as level popover + in Student Notes)
+  // Compact academic progression & level-provenance card (used as level popover + in Student Notes)
   function ProgressionCard({ prog, floating, pinned, onClose }) {
     if (!prog) return null;
-    if (prog.isAdult && prog.isAdultGeneral) return null;
+
+    const renderAuditStrip = (audit) => {
+      if (!audit) return null;
+      const items = [
+        { k: "SAP Header", v: audit.headerLevel || "—" },
+        audit.noteLevel ? { k: "SAP Note", v: `${audit.noteLevel}${audit.noteDate ? ` (${fmtDate(audit.noteDate)})` : ""}`, hi: true } : null,
+        audit.recLevel ? { k: "Rec. Level", v: `${audit.recLevel}${audit.recDate ? ` (${fmtDate(audit.recDate)})` : ""}` } : null,
+      ].filter(Boolean);
+      if (items.length === 0) return null;
+      return html`<div className="mt-2 pt-2 border-t flex items-center gap-2 flex-wrap text-[10.5px]" style=${{ borderColor: "var(--line)" }}>
+        <span className="muted font-semibold uppercase tracking-wide">Sources:</span>
+        ${items.map((it) => html`
+          <span key=${it.k} className=${`px-1.5 py-0.5 rounded border ${it.hi ? "bg-emerald-50 border-emerald-200 text-emerald-900 font-semibold" : "bg-white border-slate-200 text-slate-600"}`}>
+            <span className="opacity-70">${it.k}:</span> ${it.v}
+          </span>
+        `)}
+      </div>`;
+    };
+
+    if (prog.isAdult && prog.isAdultGeneral) {
+      return html`<div className=${`rounded-[12px] border p-3.5 text-[12px] ${floating ? "shadow-xl bg-white" : ""}`}
+        style=${{ borderColor: "#bfdbfe", background: floating ? "#fff" : "#f5f9ff" }}>
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="pill pill-blue font-bold !text-[11.5px]">Adult General English · ${prog.currentLevel}</span>
+            ${prog.activeBceSummary && html`<span className="pill pill-green !text-[10.5px] font-bold">Active: ${prog.activeBceSummary}</span>`}
+            ${pinned && html`<span className="pill pill-gray !text-[10px]">Pinned</span>`}
+          </div>
+          ${floating && onClose && html`<button type="button" className="btn btn-icon !h-6 !w-6" onClick=${onClose} title="Close"><${Icon} name="x" size=${13} /></button>`}
+        </div>
+        ${prog.advisorNoteAr && html`
+          <div className="text-[11.5px] font-medium text-slate-800 leading-relaxed bg-amber-50/50 p-2 rounded-[6px] border border-amber-200/60" dir="rtl">
+            ${prog.advisorNoteAr}
+          </div>
+        `}
+        ${prog.advisorNoteEn && html`
+          <div className="text-[11.5px] text-slate-600 leading-relaxed mt-1.5 select-text">
+            <b>Advisor note:</b> ${prog.advisorNoteEn}
+          </div>
+        `}
+        ${renderAuditStrip(prog.levelAudit)}
+      </div>`;
+    }
 
     if (prog.isAdult && prog.isAdultBeginner) {
       const ready = prog.isUpgradeReadyNow;
@@ -352,13 +394,14 @@
       const begSteps = ["Beg A", "Beg B", "Beg C", "Beg D"];
       if (prog.hasBegENote) begSteps.push("Beg E");
       begSteps.push("A1");
+      const enrolledSteps = Array.isArray(prog.enrolledSteps) ? prog.enrolledSteps : [];
 
       return html`<div className=${`rounded-[12px] border p-3.5 text-[12px] ${floating ? "shadow-xl bg-white" : ""}`}
         style=${{ borderColor: ready ? "#86efac" : "#bfdbfe", background: floating ? "#fff" : ready ? "#f0fdf4" : "#f5f9ff" }}>
         <div className="flex items-center justify-between gap-2 mb-2">
           <div className="flex items-center gap-2 flex-wrap">
             <span className=${`pill font-bold !text-[11.5px] ${ready ? "pill-green" : "pill-blue"}`}>
-              ${ready ? `\u2728 UPGRADE READY \u2192 ${nextLvl}` : `Beginner English \u00B7 ${prog.currentLevel}`}
+              ${ready ? `\u2728 UPGRADE READY \u2192 ${nextLvl}` : `Beginner Roadmap \u00B7 Starts at ${prog.currentLevel}`}
             </span>
             ${pinned && html`<span className="pill pill-gray !text-[10px]">Pinned</span>`}
           </div>
@@ -366,18 +409,37 @@
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap mb-2.5">
-          <span className="muted text-[11px]">Beginner Roadmap:</span>
+          <span className="muted text-[11px]">Roadmap:</span>
           ${begSteps.map((step) => {
             const isPassed = prog.passedBookings && prog.passedBookings.some((b) => b.level === step && b.isPassed);
+            const enrolledHit = enrolledSteps.find((e) => e.level === step);
+            const isBceStep = step === "A1" && Boolean(prog.activeBceSummary);
             const isCurrent = prog.currentLevel === step;
-            const isNext = ready && nextLvl.includes(step);
-            return html`<span key=${step} className=${`px-2 py-0.5 rounded-[6px] text-[11px] font-semibold border ${
-              isPassed ? "bg-green-600 text-white border-green-700"
-              : isNext ? "bg-amber-100 text-amber-900 border-amber-300 font-bold"
-              : isCurrent ? "bg-blue-100 text-blue-900 border-blue-300"
-              : "bg-white text-slate-400 border-dashed border-slate-300"
-            }`}>
-              ${step}${isPassed ? " \u2713" : isNext ? " (Next)" : ""}
+            const isNext = !enrolledHit && !isBceStep && nextLvl && nextLvl.includes(step);
+            const cls = isPassed
+              ? "bg-green-600 text-white border-green-700"
+              : isCurrent && enrolledHit
+                ? "bg-blue-600 text-white border-blue-700 shadow-2xs"
+                : enrolledHit
+                  ? (enrolledHit.isPrebooked ? "bg-amber-100 text-amber-950 border-amber-300" : "bg-sky-100 text-sky-950 border-sky-300")
+                  : isBceStep
+                    ? "bg-indigo-100 text-indigo-950 border-indigo-300"
+                    : isNext
+                      ? "bg-amber-50 text-amber-900 border-amber-300 font-bold"
+                      : isCurrent
+                        ? "bg-blue-100 text-blue-900 border-blue-300"
+                        : "bg-white text-slate-400 border-dashed border-slate-300";
+            const suffix = isPassed
+              ? " \u2713"
+              : enrolledHit
+                ? `${enrolledHit.termText ? ` (${enrolledHit.termText})` : ""}${enrolledHit.isPrebooked ? " · Pre" : " · Booked"}`
+                : isBceStep
+                  ? ` (${prog.activeBceSummary})`
+                  : isNext
+                    ? " (Next)"
+                    : "";
+            return html`<span key=${step} className=${`px-2 py-0.5 rounded-[6px] text-[11px] font-semibold border ${cls}`}>
+              ${step}${suffix}
             </span>`;
           })}
         </div>
@@ -385,11 +447,11 @@
         <div className="rounded-[8px] p-2.5 bg-slate-50 border flex items-center justify-between gap-2 mb-2" style=${{ borderColor: ready ? "#bbf7d0" : "#dbeafe" }}>
           <div className="flex items-center gap-2">
             <${Icon} name="check" size=${15} className=${ready ? "text-green-700" : "text-blue-700"} />
-            <span className="text-[12px] text-slate-700">Next to book:</span>
+            <span className="text-[12px] text-slate-700">${enrolledSteps.length > 0 ? "Next unbooked step:" : "Next to book:"}</span>
             <b className="text-[13px]" style=${{ color: "var(--bc-navy)" }}>${nextLvl}</b>
           </div>
           <span className=${`pill ${ready ? "pill-green" : "pill-blue"} !text-[10.5px] font-bold`}>
-            ${ready ? "Completed with Success" : "Current Level"}
+            ${ready ? "Completed with Success" : enrolledSteps.length > 0 ? `${enrolledSteps.length} Beg${prog.activeBceSummary ? " + BCE" : ""} Active` : "Current Level"}
           </span>
         </div>
 
@@ -403,6 +465,7 @@
             <b>Advisor note:</b> ${prog.advisorNoteEn}
           </div>
         `}
+        ${renderAuditStrip(prog.levelAudit)}
       </div>`;
     }
 
@@ -456,10 +519,231 @@
           <b>Advisor note:</b> ${prog.advisorNoteEn}
         </div>
       `}
+      ${renderAuditStrip(prog.levelAudit)}
     </div>`;
   }
 
-  function StudentOverview({ profile, m, source, fetchedAt, bookingOpen, onToggleBooking, onOpenPricing }) {
+  function AccountBalanceCard({ balance, floating, pinned, refreshing, onRefresh, onClose }) {
+    const bal = balance || {};
+    const payments = Array.isArray(bal.payments) ? bal.payments : [];
+    const openItems = Array.isArray(bal.openItems) ? bal.openItems : [];
+    const lineItems = Array.isArray(bal.lineItems) ? bal.lineItems : [];
+    const [viewMode, setViewMode] = useState("payments"); // 'payments' | 'ledger'
+    const [copiedDoc, setCopiedDoc] = useState(null);
+
+    const copyDoc = async (docNo) => {
+      if (!docNo || docNo === "—") return;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(String(docNo));
+        }
+        setCopiedDoc(docNo);
+        setTimeout(() => setCopiedDoc(null), 1400);
+      } catch (_) {}
+    };
+
+    const borderCol = bal.isCredit ? "#93c5fd" : bal.isDebt ? "#fca5a5" : "#cbd5e1";
+    const totalPaidVal = typeof bal.totalPaidNet === "number" ? bal.totalPaidNet : payments.reduce((s, p) => s + (p.netAmount || 0), 0);
+
+    return html`<div
+      className=${`rounded-[12px] border p-3.5 text-[12px] ${floating ? "shadow-2xl bg-white" : "bg-white"}`}
+      style=${{ borderColor: borderCol }}
+    >
+      <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b" style=${{ borderColor: "var(--line)" }}>
+        <div className="flex items-center gap-2 flex-wrap">
+          <${Icon} name="card" size=${15} className=${bal.isCredit ? "text-blue-600" : bal.isDebt ? "text-red-600" : "text-emerald-600"} />
+          <b className="text-[13px]" style=${{ color: "var(--bc-navy)" }}>SAP Account Balance & Payments (FPL9)</b>
+          <span className=${`pill font-bold !text-[10.5px] ${bal.loading ? "pill-gray" : bal.isCredit ? "pill-blue" : bal.isDebt ? "pill-red" : "pill-green"}`}>
+            ${bal.loading
+              ? "Loading FPL9…"
+              : bal.isCredit
+                ? `Credit: ${bal.formatted}`
+                : bal.isDebt
+                  ? `Debt Due: ${bal.formatted}`
+                  : "0 EGP (Settled)"}
+          </span>
+          ${pinned && html`<span className="pill pill-gray !text-[10px]">Pinned</span>`}
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          ${onRefresh && html`
+            <button
+              type="button"
+              className="btn !h-6 !px-2 text-[11px] flex items-center gap-1 font-medium"
+              onClick=${(e) => { e.stopPropagation(); onRefresh(); }}
+              disabled=${Boolean(refreshing || bal.loading)}
+              title="Refresh live Account Balance & Payment History from SAP (FPL9)"
+            >
+              <${Icon} name="refresh" size=${11} className=${refreshing || bal.loading ? "animate-spin" : ""} />
+              <span>${refreshing ? "Refreshing…" : "Refresh"}</span>
+            </button>
+          `}
+          ${floating && onClose && html`
+            <button type="button" className="btn btn-icon !h-6 !w-6" onClick=${onClose} title="Close">
+              <${Icon} name="x" size=${13} />
+            </button>
+          `}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-4 gap-2 mb-2.5 text-[11.5px]">
+        <div className="p-2 rounded-[8px] bg-emerald-50/70 border border-emerald-200/80">
+          <div className="text-[10.5px] text-emerald-800 font-medium">Net Paid (${payments.length})</div>
+          <div className="text-[13.5px] font-bold num text-emerald-950 mt-0.5">${egp(Math.max(0, Math.round(totalPaidVal)))}</div>
+        </div>
+        <div className="p-2 rounded-[8px] bg-slate-50 border border-slate-200/80">
+          <div className="text-[10.5px] muted">Total Debit</div>
+          <div className="text-[13.5px] font-bold num text-slate-800 mt-0.5">${egp(Math.round(bal.debit || 0))}</div>
+        </div>
+        <div className="p-2 rounded-[8px] bg-slate-50 border border-slate-200/80">
+          <div className="text-[10.5px] muted">Total Credit</div>
+          <div className="text-[13.5px] font-bold num text-slate-800 mt-0.5">${egp(Math.round(bal.credit || 0))}</div>
+        </div>
+        <div className=${`p-2 rounded-[8px] border ${bal.isCredit ? "bg-blue-50 border-blue-200 text-blue-950" : bal.isDebt ? "bg-red-50 border-red-200 text-red-950" : "bg-slate-50 border-slate-200/80 text-slate-900"}`}>
+          <div className="text-[10.5px] font-medium opacity-80">Open Balance</div>
+          <div className="text-[13.5px] font-bold num mt-0.5">${bal.formatted || "0 EGP"}</div>
+        </div>
+      </div>
+
+      ${openItems.length > 0 && html`
+        <div className=${`mb-2.5 p-2 rounded-[8px] border text-[11.5px] ${bal.isDebt ? "bg-red-50/80 border-red-200 text-red-950" : bal.isCredit ? "bg-blue-50/80 border-blue-200 text-blue-950" : "bg-amber-50/70 border-amber-200 text-amber-950"}`}>
+          <div className="font-bold text-[11px] uppercase tracking-wider mb-1 flex items-center justify-between">
+            <span>Open / Un-cleared Items (${openItems.length})</span>
+            <span>Net Open: ${bal.formatted || "0 EGP"}</span>
+          </div>
+          <div className="space-y-1 max-h-[110px] overflow-y-auto scroll-thin pr-1">
+            ${openItems.map((it, idx) => html`
+              <div key=${idx} className="flex items-center justify-between gap-2 bg-white/85 px-2 py-1 rounded border border-black/5 text-[11px]">
+                <div className="min-w-0 truncate">
+                  <b className="text-slate-800">${it.classCourse || it.feeText || "Open Item"}</b>
+                  ${it.feeText && it.classCourse && html`<span className="muted"> · ${it.feeText}</span>`}
+                  ${it.dueDate && html`<span className="muted num"> · Due ${fmtDate(it.dueDate)}</span>`}
+                </div>
+                <span className=${`font-mono font-bold shrink-0 ${it.open < 0 ? "text-blue-700" : "text-red-700"}`}>
+                  ${it.open < 0 ? `-${egp(Math.abs(it.open))}` : `+${egp(it.open)}`}
+                </span>
+              </div>
+            `)}
+          </div>
+        </div>
+      `}
+
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <div className="inline-flex rounded-[7px] p-0.5 bg-slate-100 border border-slate-200 text-[11px]">
+          <button
+            type="button"
+            className=${`px-2.5 py-1 rounded-[5px] font-semibold transition-all cursor-pointer ${viewMode === "payments" ? "bg-white text-blue-700 shadow-2xs" : "text-slate-600 hover:text-slate-900"}`}
+            onClick=${() => setViewMode("payments")}
+          >
+            Payments (${payments.length})
+          </button>
+          <button
+            type="button"
+            className=${`px-2.5 py-1 rounded-[5px] font-semibold transition-all cursor-pointer ${viewMode === "ledger" ? "bg-white text-blue-700 shadow-2xs" : "text-slate-600 hover:text-slate-900"}`}
+            onClick=${() => setViewMode("ledger")}
+          >
+            All Ledger Rows (${lineItems.length})
+          </button>
+        </div>
+        ${floating && !pinned && html`<span className="text-[10.5px] muted">Click Balance pill to pin open</span>`}
+      </div>
+
+      ${bal.loading ? html`
+        <div className="py-5 text-center muted flex items-center justify-center gap-2 text-[12px]">
+          <${Icon} name="refresh" size=${14} className="animate-spin" />
+          <span>Reading live FPL9 Account Balance & Payments from SAP…</span>
+        </div>
+      ` : viewMode === "payments" ? (
+        payments.length === 0 ? html`
+          <div className="py-4 px-3 rounded-[8px] bg-slate-50 border border-slate-200/80 text-center text-[12px] muted">
+            ${bal.noPostingsYet
+              ? "No financial postings or payments recorded in SAP (FPL9) for this student yet."
+              : "No payment receipts found on this student's SAP account."}
+          </div>
+        ` : html`
+          <div className="space-y-1.5 max-h-[250px] overflow-y-auto scroll-thin pr-1">
+            ${payments.map((p, idx) => html`
+              <div key=${`${p.docNo}_${idx}`} className="p-2 rounded-[8px] border border-slate-200 bg-slate-50/60 hover:bg-blue-50/40 transition-colors">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className=${`font-bold num text-[13px] ${p.isRefund ? "text-red-700" : "text-emerald-800"}`}>
+                      ${p.isRefund ? `Refund: -${p.formattedAmount}` : p.formattedAmount}
+                    </span>
+                    <span className="pill pill-blue !text-[10px] !py-0 font-semibold">${p.methodLabel}</span>
+                    ${p.isUnallocatedCredit && html`<span className="pill pill-amber !text-[10px] !py-0 font-bold">Open Credit</span>`}
+                  </div>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    ${p.postedDate && html`<span className="font-semibold text-slate-700 num">📅 ${fmtDate(p.postedDate)}</span>`}
+                    ${p.docNo && p.docNo !== "—" && html`
+                      <button
+                        type="button"
+                        className="font-mono text-[10.5px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600 hover:text-blue-700 hover:border-blue-300 cursor-pointer"
+                        onClick=${() => copyDoc(p.docNo)}
+                        title="Click to copy SAP Payment Document #"
+                      >
+                        ${copiedDoc === p.docNo ? "Copied ✓" : `Doc #${p.docNo}`}
+                      </button>
+                    `}
+                  </div>
+                </div>
+                <div className="mt-1 text-[11px] text-slate-700 leading-snug">
+                  ${p.courses && p.courses.length > 0
+                    ? p.courses.map((c, ci) => html`
+                        <span key=${ci} className="inline-block mr-1.5 mb-0.5 px-1.5 py-0.5 rounded bg-white border border-slate-200/90 text-[10.5px] font-medium text-slate-800">
+                          ${c}
+                        </span>
+                      `)
+                    : html`<span className="muted">Payment on Account</span>`}
+                </div>
+              </div>
+            `)}
+          </div>
+        `
+      ) : (
+        lineItems.length === 0 ? html`
+          <div className="py-4 px-3 rounded-[8px] bg-slate-50 border border-slate-200/80 text-center text-[12px] muted">
+            No FPL9 line items recorded for this student.
+          </div>
+        ` : html`
+          <div className="max-h-[250px] overflow-auto scroll-thin border border-slate-200 rounded-[8px]">
+            <table className="tbl w-full text-[11px]">
+              <thead>
+                <tr>
+                  <th>Posted</th>
+                  <th>Class / Course</th>
+                  <th>Type</th>
+                  <th className="text-right">Debit</th>
+                  <th className="text-right">Credit</th>
+                  <th className="text-right">Open</th>
+                  <th>Doc #</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${lineItems.map((it, idx) => html`
+                  <tr key=${idx} className=${it.isPaymentLine ? "bg-emerald-50/40" : Math.abs(it.open) >= 0.01 ? "bg-amber-50/50" : ""}>
+                    <td className="num whitespace-nowrap">${it.postedDate ? fmtDate(it.postedDate) : "—"}</td>
+                    <td className="max-w-[170px] truncate" title=${it.classCourse || ""}>${it.classCourse || "—"}</td>
+                    <td className="whitespace-nowrap">
+                      <span className=${`pill !text-[9.5px] !py-0 ${it.isPaymentLine ? "pill-green" : /disc/i.test(it.feeText || it.subTrans) ? "pill-blue" : "pill-gray"}`}>
+                        ${it.feeText || it.subTrans || it.docType || "Item"}
+                      </span>
+                    </td>
+                    <td className="num text-right whitespace-nowrap">${it.debit ? it.debit.toLocaleString("en-US") : "—"}</td>
+                    <td className="num text-right whitespace-nowrap text-emerald-800 font-medium">${it.credit ? it.credit.toLocaleString("en-US") : "—"}</td>
+                    <td className=${`num text-right whitespace-nowrap font-semibold ${it.open < 0 ? "text-blue-700" : it.open > 0 ? "text-red-700" : "muted"}`}>
+                      ${Math.abs(it.open) >= 0.01 ? (it.open < 0 ? `-${Math.abs(it.open).toLocaleString("en-US")}` : `+${it.open.toLocaleString("en-US")}`) : "0"}
+                    </td>
+                    <td className="font-mono text-[10px] whitespace-nowrap">${it.docNo || "—"}</td>
+                  </tr>
+                `)}
+              </tbody>
+            </table>
+          </div>
+        `
+      )}
+    </div>`;
+  }
+
+  function StudentOverview({ profile, m, source, fetchedAt, bookingOpen, onToggleBooking, onOpenPricing, onRefreshBalance, balanceRefreshing }) {
     const discount = m.reReg.eligible && m.reReg.appliesTo
       ? { tone: "green", text: "10% Re-registration" }
       : m.sibling.eligible ? { tone: "green", text: "10% Sibling" }
@@ -471,18 +755,40 @@
     });
     const [progPinned, setProgPinned] = useState(false);
     const [progHover, setProgHover] = useState(false);
+    const [balPinned, setBalPinned] = useState(false);
+    const [balHover, setBalHover] = useState(false);
+    const balTimerRef = useRef(null);
     const [copyStep, setCopyStep] = useState(null);
+
+    const openBalHover = () => {
+      if (balTimerRef.current) {
+        clearTimeout(balTimerRef.current);
+        balTimerRef.current = null;
+      }
+      setBalHover(true);
+    };
+    const closeBalHover = () => {
+      if (balTimerRef.current) clearTimeout(balTimerRef.current);
+      balTimerRef.current = setTimeout(() => setBalHover(false), 160);
+    };
 
     useEffect(() => {
       try { localStorage.setItem("ov.collapsed", collapsed ? "1" : "0"); } catch (_) {}
     }, [collapsed]);
-    useEffect(() => { setProgPinned(false); setProgHover(false); }, [profile.studentId]);
+    useEffect(() => {
+      setProgPinned(false);
+      setProgHover(false);
+      setBalPinned(false);
+      setBalHover(false);
+    }, [profile.studentId]);
+
+    const showBal = Boolean(balPinned || balHover);
 
     const prog = m.progression && (
-      (m.progression.isAdult && m.progression.isAdultBeginner) ||
-      (!m.isAdult && (m.progression.bookedTermsList.length > 0 || m.progression.prebookedTermsList.length > 0 || m.progression.overriddenByNewerRecord))
+      m.progression.isAdult ||
+      (!m.isAdult && (m.progression.bookedTermsList.length > 0 || m.progression.prebookedTermsList.length > 0 || m.progression.overriddenByNewerRecord || (m.progression.levelAudit && m.progression.levelAudit.noteLevel)))
     ) ? m.progression : (m.progression && m.progression.ageTransition ? m.progression : null);
-    const showProg = prog && (progPinned || progHover) && (!m.isAdult || prog.isAdultBeginner);
+    const showProg = Boolean(prog && (progPinned || progHover));
 
     // Sequential copy: ID → Email → Phone → Name
     // Each written to clipboard with 650ms delay so Windows Clipboard History (Win+V) records all 4 items distinctly!
@@ -634,6 +940,20 @@
                       عاوزة تتدفع (200 EGP) — الليفل هيتحدد بعد الدفع واجتياز الاختبار
                     </div>
                   </div>
+                ` : !m.level ? html`
+                  <div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-bold text-slate-600">No level assigned</span>
+                      ${m.analysis && m.analysis.hasCompletedPTWithoutLevel
+                        ? html`<span className="pill pill-amber font-bold !text-[10px] !py-0.5">PT Done · No Level in SAP</span>`
+                        : html`<span className="pill pill-amber font-bold !text-[10px] !py-0.5">Unplaced · PT Required</span>`}
+                    </div>
+                    ${m.analysis && m.analysis.hasCompletedPTWithoutLevel && html`
+                      <div className="text-[11.5px] text-amber-800 font-medium mt-0.5">
+                        الامتحان مكتمل في SAP لكن مفيش أي ليفل متسجل في الـ Notes أو الـ Profile
+                      </div>
+                    `}
+                  </div>
                 ` : html`
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <b>${m.level || html`<${Missing} />`}</b>
@@ -668,9 +988,30 @@
                       </button>
                     `}
                     ${prog && m.isAdult && prog.isAdultBeginner && !prog.isUpgradeReadyNow && prog.activeBooking && html`
-                      <span className="pill pill-blue font-bold !text-[10px] !py-0.5">
-                        Enrolled: ${prog.activeBooking.level || prog.currentLevel}
-                      </span>
+                      <button
+                        type="button"
+                        className="pill pill-blue cursor-pointer hover:shadow-sm transition-all flex items-center gap-1 !text-[10px] !py-0.5 !px-2 font-bold"
+                        onClick=${() => setProgPinned((v) => !v)}
+                        onMouseEnter=${() => setProgHover(true)}
+                        onMouseLeave=${() => setProgHover(false)}
+                        title="Hover or click to view full Beginner + BCE bundle roadmap & level sources"
+                      >
+                        <span>Enrolled: ${prog.activeLevelsSummary || prog.activeBooking.level || prog.currentLevel}${prog.activeBceSummary ? ` + ${prog.activeBceSummary}` : ""}</span>
+                        <${Icon} name="chevDown" size=${10} />
+                      </button>
+                    `}
+                    ${prog && m.isAdult && prog.isAdultGeneral && html`
+                      <button
+                        type="button"
+                        className="pill pill-blue cursor-pointer hover:shadow-sm transition-all flex items-center gap-1 !text-[10px] !py-0.5 !px-2 font-semibold"
+                        onClick=${() => setProgPinned((v) => !v)}
+                        onMouseEnter=${() => setProgHover(true)}
+                        onMouseLeave=${() => setProgHover(false)}
+                        title="Hover or click to view level source details"
+                      >
+                        <span>${prog.activeBceSummary ? `Active: ${prog.activeBceSummary}` : "Level Info"}</span>
+                        <${Icon} name="chevDown" size=${10} />
+                      </button>
                     `}
                     ${prog && prog.overriddenByNewerRecord && html`
                       <span className="pill pill-amber font-bold !text-[10px] !py-0.5" title=${`Updated by newer ${prog.overriddenByNewerRecord.source} on ${prog.overriddenByNewerRecord.dateStr}`}>
@@ -683,6 +1024,11 @@
                       </span>
                     `}
                     ${!prog && profile.latestRecLevel && html`<span className="pill pill-green !text-[10px] !py-0">from Rec. Level</span>`}
+                    ${profile.detectedLevelFromNotes && !/^A0$|\(A0\)/i.test(profile.detectedLevelFromNotes) && /Note/i.test(m.levelSource || "") && html`
+                      <span className="pill pill-green !text-[10px] !py-0.5 font-semibold" title=${`Level extracted from SAP Notes (${profile.detectedLevelDate || "Advising"})`}>
+                        from SAP Note${profile.detectedLevelDate ? ` (${fmtDate(profile.detectedLevelDate)})` : ""}
+                      </span>
+                    `}
                   </div>
                 `}
               </${Fact}>
@@ -726,12 +1072,18 @@
           </div>
 
           ${m.isEarlyYears ? null : m.hasPrebookedPT ? html`
-            <div className="mt-2 p-2.5 rounded-[8px] flex items-center justify-between text-[12px] border bg-amber-50/90 border-amber-300 text-amber-950">
-              <div className="flex items-center gap-2">
+            <div className="mt-2 p-2.5 rounded-[8px] flex items-center justify-between gap-2 flex-wrap text-[12px] border bg-amber-50/90 border-amber-300 text-amber-950">
+              <div className="flex items-center gap-2 flex-wrap">
                 <${Icon} name="alert" size=${16} className="text-amber-600 shrink-0" />
                 <span>
                   <b>Placement Test Prebooked (${(m.prebookedPT && (m.prebookedPT.courseDescription || m.prebookedPT.className)) || "Online/Phone Consultation"}):</b>
-                  {" "}امتحان تحديد المستوى محجوز وبانتظار الدفع (200 EGP) — المستوى هيتحدد بعد الدفع واجتياز الاختبار.
+                  ${m.prebookedPT && m.prebookedPT.actualStartDate ? html`
+                    <span className="inline-flex items-center gap-1.5 mx-1.5 px-2 py-0.5 rounded bg-white border border-amber-300 font-mono font-bold text-slate-900">
+                      <span>📅 ${fmtDate(m.prebookedPT.actualStartDate)}</span>
+                      ${m.prebookedPT.appointmentTimeSlot && html`<span className="text-blue-800">· 🕒 ${(SAPC.formatClassTime12h || ((x) => x))(m.prebookedPT.appointmentTimeSlot)}</span>`}
+                    </span>
+                  ` : " "}
+                  امتحان تحديد المستوى محجوز وبانتظار الدفع (200 EGP) — المستوى هيتحدد بعد الدفع واجتياز الاختبار.
                 </span>
               </div>
               <span className="pill pill-amber shrink-0 font-bold">Unpaid · Awaiting Payment (200 EGP)</span>
@@ -771,11 +1123,51 @@
             <div className="flex items-center gap-1.5" title=${`Re-reg: ${m.reReg.reason}. Sibling: ${m.sibling.reason}`}>
               <${Icon} name="tag" className="muted" size=${14} /><span className="muted">Discount:</span><${Pill} tone=${discount.tone}>${discount.text}</${Pill}>
             </div>
-            <div className="flex items-center gap-1.5" title="SAP Account Balance (FPL9)">
+            <div
+              className="relative flex items-center gap-1.5"
+              onMouseEnter=${openBalHover}
+              onMouseLeave=${closeBalHover}
+            >
               <${Icon} name="card" className="muted" size=${14} /><span className="muted">Balance:</span>
-              <${Pill} tone=${m.balance.isCredit ? "blue" : m.balance.isDebt ? "red" : "green"}>
-                ${m.balance.isCredit ? `${m.balance.formatted} (Credit)` : m.balance.isDebt ? `${m.balance.formatted} (Debt)` : "0 EGP (Settled)"}
-              </${Pill}>
+              <button
+                type="button"
+                onClick=${() => setBalPinned((v) => !v)}
+                className="inline-flex items-center gap-1 cursor-pointer hover:opacity-90 transition-opacity"
+                title="Hover to preview all SAP payments & FPL9 ledger, or click to pin open"
+              >
+                <${Pill} tone=${m.balance.loading ? "gray" : m.balance.isCredit ? "blue" : m.balance.isDebt ? "red" : "green"}>
+                  <span>
+                    ${m.balance.loading
+                      ? "Checking FPL9…"
+                      : m.balance.isCredit
+                        ? `${m.balance.formatted} (Credit)`
+                        : m.balance.isDebt
+                          ? `${m.balance.formatted} (Debt)`
+                          : "0 EGP (Settled)"}
+                  </span>
+                  ${!m.balance.loading && Array.isArray(m.balance.payments) && m.balance.payments.length > 0 && html`
+                    <span className="opacity-80 text-[10px] font-bold ml-1">· ${m.balance.payments.length} ${m.balance.payments.length === 1 ? "payment" : "payments"}</span>
+                  `}
+                  <${Icon} name="chevDown" size=${11} className="ml-0.5" />
+                </${Pill}>
+              </button>
+
+              ${showBal && html`
+                <div
+                  className="absolute left-0 top-full mt-2 z-50 w-[540px] max-w-[92vw]"
+                  onMouseEnter=${openBalHover}
+                  onMouseLeave=${closeBalHover}
+                >
+                  <${AccountBalanceCard}
+                    balance=${m.balance}
+                    floating=${true}
+                    pinned=${balPinned}
+                    refreshing=${balanceRefreshing}
+                    onRefresh=${onRefreshBalance}
+                    onClose=${() => { setBalPinned(false); setBalHover(false); }}
+                  />
+                </div>
+              `}
             </div>
             ${!m.isAdult && html`
               <div className="flex items-center gap-1.5">
@@ -850,14 +1242,56 @@
       (b) => !isConsultation(b) && SAPC.isPrebookedBooking && SAPC.isPrebookedBooking(b)
     );
     const rows = useMemo(() => {
-      const list = bookings
+      const rawFiltered = bookings
         .filter((b) => (filter === "all" ? true : filter === "courses" ? !isConsultation(b) : isConsultation(b)))
         .map((b) => ({ ...b, ...bookingDates(b) }));
-      const val = (r) => (/date|start|end/i.test(sort.key) ? (KB.parseFlexibleDate(r[sort.key]) || 0) : String(r[sort.key] || ""));
-      return list.sort((a, b) => {
+
+      // Group active sibling bundle rows that share the same session when SAP omits bookingDate on one row (e.g. Beg D T7)
+      let fallbackActiveBatchDateMs = 0;
+      rawFiltered.forEach((r) => {
+        if (!isConsultation(r) && /(?:booked|prebook|reserv)/i.test(r.status || "") && !/cancel/i.test(r.status || "")) {
+          const ms = KB.parseFlexibleDate(r.bookingDate)?.getTime() || 0;
+          if (ms > fallbackActiveBatchDateMs) fallbackActiveBatchDateMs = ms;
+        }
+      });
+
+      const studySeqRank = (r) => {
+        const desc = `${r.courseCode || ""} ${r.courseDescription || ""} ${r.className || ""} ${r.session || ""}`;
+        const isBce = /\bBCE\b|British\s+Council\s+English/i.test(desc);
+        const termM = desc.match(/\b(?:Term\s*|T)(\d{1,2})\b/i);
+        const termNum = termM ? parseInt(termM[1], 10) : 99;
+        const begM = desc.match(/\bBeg(?:inner)?\s*([A-E])\b/i);
+        const begNum = begM ? begM[1].toUpperCase().charCodeAt(0) - 64 : (isBce ? 50 : 20);
+        const startMs = KB.parseFlexibleDate(r.start)?.getTime() || 0;
+        return { group: isBce ? 2 : 1, termNum, begNum, startMs };
+      };
+
+      const val = (r) => {
+        if (sort.key === "bookingDate") {
+          const directMs = KB.parseFlexibleDate(r.bookingDate)?.getTime() || 0;
+          if (directMs > 0) return directMs;
+          const isActiveCourse = !isConsultation(r) && /(?:booked|prebook|reserv)/i.test(r.status || "") && !/cancel/i.test(r.status || "");
+          return isActiveCourse ? fallbackActiveBatchDateMs : 0;
+        }
+        return /date|start|end/i.test(sort.key)
+          ? (KB.parseFlexibleDate(r[sort.key])?.getTime() || 0)
+          : String(r[sort.key] || "");
+      };
+
+      return rawFiltered.sort((a, b) => {
         if (a.isNewlyBooked && !b.isNewlyBooked) return -1;
         if (!a.isNewlyBooked && b.isNewlyBooked) return 1;
-        return (val(a) > val(b) ? 1 : val(a) < val(b) ? -1 : 0) * sort.dir;
+        const vA = val(a);
+        const vB = val(b);
+        if (vA !== vB) return (vA > vB ? 1 : -1) * sort.dir;
+        // Same booking batch date -> sort in natural chronological study order (Beg A T4 -> Beg B T5 -> Beg C T6 -> Beg D T7 -> BCE Jun -> BCE Aug)!
+        const sA = studySeqRank(a);
+        const sB = studySeqRank(b);
+        if (sA.group !== sB.group) return sA.group - sB.group;
+        if (sA.termNum !== sB.termNum) return sA.termNum - sB.termNum;
+        if (sA.begNum !== sB.begNum) return sA.begNum - sB.begNum;
+        if (sA.startMs !== sB.startMs) return sA.startMs - sB.startMs;
+        return 0;
       });
     }, [bookings, filter, sort]);
     const th = (key, label) => html`<th onClick=${() => setSort((s) => ({ key, dir: s.key === key ? -s.dir : -1 }))}>
@@ -925,15 +1359,17 @@
                   title="Click row to open SAP Registration details (Begin, End, Canc.Date, Created/Changed, Fees)"
                   style=${isNew ? { backgroundColor: "rgba(16, 185, 129, 0.08)", borderLeft: "3.5px solid #10b981" } : null}>
                 <td>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <div className="font-medium">${fmt12(r.courseDescription || r.courseCode)}</div>
+                    ${r.appointmentTimeSlot && html`<span className="pill pill-blue !text-[10.5px] !py-0 !px-1.5 font-mono font-bold" title="Scheduled appointment time slot in SAP">🕒 ${fmt12(r.appointmentTimeSlot)}</span>`}
                     ${isNew && html`<span className="pill pill-green !text-[10px] !py-0 !px-1.5 font-bold uppercase tracking-wide">Done · New</span>`}
                   </div>
                   <div className="muted text-[11px]">${r.courseCode}${r.className && r.className !== r.courseDescription ? ` · ${fmt12(r.className)}` : ""}</div>
                 </td>
                 <td className="num whitespace-nowrap">${r.bookingDate ? fmtDate(r.bookingDate) : "—"}</td>
                 <td className="num whitespace-nowrap font-medium">
-                  <span>${r.start ? fmtDate(r.start) : "—"}</span>
+                  <div>${r.start ? fmtDate(r.start) : "—"}</div>
+                  ${r.appointmentTimeSlot && html`<div className="text-[10.5px] font-mono font-semibold text-blue-700">${fmt12(r.appointmentTimeSlot)}</div>`}
                   ${r.isAdjustedToClassDay && r.periodStart && r.periodStart !== r.start && html`
                     <span className="ml-1 text-[10px] text-blue-600 font-normal" title=${`Academic period: ${fmtDate(r.periodStart)} → ${fmtDate(r.periodEnd)} (aligned to class weekday)`}>•</span>
                   `}
@@ -1051,13 +1487,35 @@
   // Student Lookup screen
   // ==========================================================================
   function LookupScreen({ ctx }) {
-    const { query, setQuery, runSearch, clear, loading, step, error, setError, results, current, pick, model, pricing, inputRef, cache, openSettings, bookingOpen, onToggleBooking, onRebookCancelled, onInspectBooking, setPage, studentTab, setStudentTab } = ctx;
+    const { query, setQuery, runSearch, clear, loading, step, error, setError, results, current, pick, recentStudents, model, pricing, inputRef, cache, openSettings, bookingOpen, onToggleBooking, onRebookCancelled, onInspectBooking, onRefreshBalance, balanceRefreshing, setPage, studentTab, setStudentTab } = ctx;
     const tab = studentTab || "history";
     const setTab = setStudentTab || (() => {});
     useEffect(() => { setTab("history"); }, [current && current.profile && current.profile.studentId]);
 
     return html`<div className="flex flex-col gap-3 pb-6">
       <${SearchBar} value=${query} onChange=${setQuery} onSearch=${runSearch} onClear=${clear} loading=${loading} inputRef=${inputRef} />
+      ${recentStudents && recentStudents.length > 1 && html`
+        <div className="flex items-center gap-1.5 flex-wrap text-[11px] -mt-1">
+          <span className="muted font-semibold uppercase tracking-wider text-[10px]">Recent:</span>
+          ${recentStudents.map((rs) => {
+            const active = current && current.profile && String(current.profile.studentId).padStart(10, "0") === rs.studentNumber;
+            return html`<button
+              key=${rs.studentNumber}
+              type="button"
+              onClick=${() => pick(rs)}
+              className=${`px-2 py-0.5 rounded-full border text-[11px] transition-all inline-flex items-center gap-1 ${
+                active
+                  ? "bg-blue-600 text-white border-blue-600 font-semibold shadow-2xs"
+                  : "bg-white text-slate-700 border-slate-200 hover:border-blue-300 hover:text-blue-700"
+              }`}
+              title=${`Switch instantly to ${rs.fullName} (${rs.studentNumber})`}
+            >
+              <span className="truncate max-w-[140px]">${rs.fullName}</span>
+              <span className=${`font-mono text-[9.5px] ${active ? "text-blue-100" : "text-slate-400"}`}>${rs.studentNumber.slice(-4)}</span>
+            </button>`;
+          })}
+        </div>
+      `}
 
       ${loading && html`<div className="muted text-[12px] flex items-center gap-2"><${Icon} name="refresh" size=${13} className="animate-spin" />${step}</div>`}
       ${error && html`<${Banner} tone="red" icon=${error.code === "NO_COOKIE" || error.code === "EXPIRED" ? "wifiOff" : "alert"} title=${error.code === "EXPIRED" ? "SAP session expired." : error.code === "NO_COOKIE" ? "SAP not configured." : "Search failed."}
@@ -1085,6 +1543,8 @@
           bookingOpen=${bookingOpen}
           onToggleBooking=${onToggleBooking}
           onOpenPricing=${() => setPage && setPage("pricing")}
+          onRefreshBalance=${onRefreshBalance}
+          balanceRefreshing=${balanceRefreshing}
         />
         <div className="border-b flex" style=${{ borderColor: "var(--line)" }}>
           ${[
@@ -1096,7 +1556,7 @@
         </div>
         <div>
           ${tab === "history" && html`<${BookingHistory} bookings=${current.bookings} error=${current.historyError} progression=${model.progression} onRebook=${onRebookCancelled} onInspectBooking=${onInspectBooking} />`}
-          ${tab === "notes" && html`<${NotesPanel} profile=${current.profile} progression=${model.progression} model=${model} />`}
+          ${tab === "notes" && html`<${NotesPanel} profile=${current.profile} progression=${model.progression} model=${model} onRefreshBalance=${onRefreshBalance} balanceRefreshing=${balanceRefreshing} />`}
           ${tab === "pricing" && html`<div className="grid grid-cols-[260px_1fr] gap-3">
               <${RecentBookings} bookings=${current.bookings} onViewAll=${() => setTab("history")} />
               <${PricingPanel} p=${pricing} m=${model} />
@@ -1106,7 +1566,7 @@
     </div>`;
   }
 
-  function NotesPanel({ profile, progression, model }) {
+  function NotesPanel({ profile, progression, model, onRefreshBalance, balanceRefreshing }) {
     const structuredNotes = profile.notesList || [];
     const notes = profile.notesAndHolds || [];
     const rawNotes = profile.rawNotesList || [];
@@ -1194,13 +1654,27 @@
           </div>
           <span className="pill pill-red shrink-0">Retest required</span>
         </div>
-      ` : detected && html`
+      ` : (model && model.analysis && model.analysis.hasCompletedPTWithoutLevel && !detected) ? html`
+        <div className="rounded-[10px] p-3 flex items-center justify-between text-[12.5px] border bg-amber-50/90 border-amber-300 text-amber-950">
+          <div className="flex items-center gap-2">
+            <${Icon} name="alert" size=${17} className="text-amber-600 shrink-0" />
+            <span>
+              <b>Consultation Completed — No Level Recorded in SAP:</b>{" "}
+              الامتحان مكتمل (Completed with Success) في SAP، لكن مفيش أي ليفل متسجل في الـ Notes أو الـ Recommended Academic Level.
+            </span>
+          </div>
+          <span className="pill pill-amber shrink-0 font-bold">No Level Recorded</span>
+        </div>
+      ` : (detected && !/^A0$|\(A0\)/i.test(detected)) && html`
         <div className="rounded-[10px] p-3 flex items-center justify-between text-[12.5px] border" style=${{ background: "var(--green-50)", borderColor: "#bbf7d0", color: "var(--green)" }}>
           <div className="flex items-center gap-2">
             <${Icon} name="check" size=${16} />
-            <span><b>Outside Level was A0:</b> Sub-level <span className="font-bold underline">${detected}</span> extracted from Advisor Notes and applied to profile.</span>
+            <span>
+              <b>Level extracted from SAP Notes${profile.detectedLevelDate ? ` (${fmtDate(profile.detectedLevelDate)})` : ""}:</b>{" "}
+              <span className="font-bold underline">${detected}</span> applied to student profile.
+            </span>
           </div>
-          <span className="pill pill-green">Adult Beginner Package</span>
+          <span className="pill pill-green font-semibold">${detected}</span>
         </div>
       `}
 
@@ -1372,34 +1846,26 @@
       ${profile.accountBalance && html`
         <${CollapsibleSection}
           id="notes-balance"
-          title="Account Balance Details (FPL9)"
+          title="Account Balance & Payment History (FPL9)"
           icon="card"
-          badge=${html`<span className=${`pill ${profile.accountBalance.isCredit ? "pill-blue" : profile.accountBalance.isDebt ? "pill-red" : "pill-green"} !text-[11px] font-bold`}>
-            ${profile.accountBalance.isCredit ? `Credit: ${profile.accountBalance.formatted}` : profile.accountBalance.isDebt ? `Amount due: ${profile.accountBalance.formatted}` : "Fully settled (0 EGP)"}
+          badge=${html`<span className=${`pill ${profile.accountBalance.loading ? "pill-gray" : profile.accountBalance.isCredit ? "pill-blue" : profile.accountBalance.isDebt ? "pill-red" : "pill-green"} !text-[11px] font-bold`}>
+            ${profile.accountBalance.loading
+              ? "Checking FPL9…"
+              : profile.accountBalance.isCredit
+                ? `Credit: ${profile.accountBalance.formatted}`
+                : profile.accountBalance.isDebt
+                  ? `Amount due: ${profile.accountBalance.formatted}`
+                  : "Fully settled (0 EGP)"}
           </span>`}
           defaultOpen=${true}
         >
-          <div className="grid grid-cols-3 gap-3 text-[12px]">
-            <div className="p-2.5 rounded-[8px] bg-slate-50 border border-slate-100">
-              <div className="muted text-[11px]">Total Debit</div>
-              <div className="text-[15px] font-bold num mt-0.5">${egp(profile.accountBalance.debit || 0)}</div>
-            </div>
-            <div className="p-2.5 rounded-[8px] bg-slate-50 border border-slate-100">
-              <div className="muted text-[11px]">Total Credit</div>
-              <div className="text-[15px] font-bold num mt-0.5">${egp(profile.accountBalance.credit || 0)}</div>
-            </div>
-            <div className=${`p-2.5 rounded-[8px] border ${profile.accountBalance.isCredit ? "bg-blue-50/60 border-blue-200 text-blue-900" : profile.accountBalance.isDebt ? "bg-red-50/60 border-red-200 text-red-900" : "bg-slate-50 border-slate-100"}`}>
-              <div className="text-[11px] font-medium opacity-80">Open Balance (net)</div>
-              <div className="text-[16px] font-bold num mt-0.5">${profile.accountBalance.formatted}</div>
-            </div>
-          </div>
-          <div className="mt-2 text-[11.5px] muted">
-            ${profile.accountBalance.isCredit
-              ? "Credit (negative open balance): the student has money held with us in SAP that can be used for bookings or refunded."
-              : profile.accountBalance.isDebt
-              ? "Previous debt (positive open balance): the student owes a remaining amount, which is added automatically to the total when booking."
-              : "Fully settled (zero balance): no overdue amounts or pending credits."}
-          </div>
+          <${AccountBalanceCard}
+            balance=${profile.accountBalance}
+            floating=${false}
+            pinned=${false}
+            refreshing=${balanceRefreshing}
+            onRefresh=${onRefreshBalance}
+          />
         </${CollapsibleSection}>
       `}
     </div>`;
@@ -1420,12 +1886,14 @@
     const [results, setResults] = useState(null);
     const [current, setCurrent] = useState(null); // { profile, bookings, source, fetchedAt, historyError }
     const [cache, setCache] = useState({});
+    const [recentStudents, setRecentStudents] = useState([]);
     const [syncStatus, setSyncStatus] = useState(null);
     const [bookingOpen, setBookingOpen] = useState(false);
     const [bookingInitialClasses, setBookingInitialClasses] = useState(null);
     const [studentTab, setStudentTab] = useState("history");
     const [selectedBookingDetail, setSelectedBookingDetail] = useState(null);
     const [regDetailsCache, setRegDetailsCache] = useState({});
+    const [balanceRefreshing, setBalanceRefreshing] = useState(false);
     const [toast, setToast] = useState(null);
     const inputRef = useRef(null);
     const searchSeqRef = useRef(0);
@@ -1439,6 +1907,7 @@
 
     useEffect(() => {
       async function checkSync() {
+        if (typeof document !== "undefined" && document.hidden) return;
         try {
           const res = await Svc.fetchServerSyncedCookie();
           if (res) {
@@ -1452,9 +1921,16 @@
           }
         } catch (e) {}
       }
+      function onVisChange() {
+        if (!document.hidden) checkSync();
+      }
       checkSync();
       const interval = setInterval(checkSync, 25000);
-      return () => clearInterval(interval);
+      document.addEventListener("visibilitychange", onVisChange);
+      return () => {
+        clearInterval(interval);
+        document.removeEventListener("visibilitychange", onVisChange);
+      };
     }, []);
 
     const model = useMemo(() => (current ? deriveStudent(current.profile, current.bookings, results) : null), [current, results]);
@@ -1541,6 +2017,16 @@
         if (seq !== searchSeqRef.current) return;
         const finalRec = { ...r, source: "live", isPartial: false };
         setCache((prev) => ({ ...prev, [sId]: finalRec }));
+        setRecentStudents((prev) => {
+          const entry = {
+            studentNumber: sId,
+            studentId: sId,
+            fullName: (finalRec.profile && finalRec.profile.fullName) || row.fullName || sId,
+            dob: (finalRec.profile && finalRec.profile.dob) || row.dob || "",
+            teachingCentre: (finalRec.profile && finalRec.profile.teachingCentre) || row.teachingCentre || "",
+          };
+          return [entry, ...prev.filter((x) => x.studentNumber !== sId)].slice(0, 6);
+        });
         setCurrent((curr) => {
           if (!curr || !curr.profile || String(curr.profile.studentId).padStart(10, "0") === sId) {
             return finalRec;
@@ -1548,6 +2034,24 @@
           return curr;
         });
         setConn({ state: "connected", at: new Date() });
+
+        // Automatically hydrate exact Consultation / Placement Test date & time slot (e.g. 29.11.2026 · 11:00 - 11:30)
+        // in the background when a student has an active/prebooked Consultation without hydrated slot details!
+        const unhydratedConsult = (finalRec.bookings || []).find((b) => {
+          if (!isConsultation(b)) return false;
+          const st = String(b.status || "").toLowerCase();
+          if (st.includes("cancel")) return false;
+          return (!b.actualStartDate || !b.appointmentTimeSlot) && /prebook|book|reserv|wait/i.test(st);
+        });
+        if (unhydratedConsult && Svc.fetchRegistrationRowDetails) {
+          Svc.fetchRegistrationRowDetails({ studentId: sId, booking: unhydratedConsult })
+            .then((detRes) => {
+              if (detRes && detRes.foundInRegistrations) {
+                handleBookingDetailsLoaded(unhydratedConsult, detRes, finalRec);
+              }
+            })
+            .catch(() => { });
+        }
       } catch (e) {
         if (seq === searchSeqRef.current) fail(e);
       } finally {
@@ -1691,6 +2195,7 @@
         items: items,
       });
 
+      if (Svc.invalidateBalanceCache) Svc.invalidateBalanceCache(sId);
       // 4. Background re-sync with SAP: fetch authoritative updated booking list without blocking the UI
       setTimeout(async () => {
         try {
@@ -1724,18 +2229,22 @@
     const getRegDetailKey = (sId, b) =>
       `${String(sId || "").padStart(10, "0")}|${(b && b.className) || ""}|${(b && b.session) || ""}|${(b && b.status) || ""}`;
 
-    function handleBookingDetailsLoaded(booking, res) {
-      if (!current || !current.profile || !res) return;
-      const sId = String(current.profile.studentId || current.profile.studentNumber || "").padStart(10, "0");
+    function handleBookingDetailsLoaded(booking, res, baseRecOverride = null) {
+      const targetRec = baseRecOverride || current;
+      if (!targetRec || !targetRec.profile || !res) return;
+      const sId = String(targetRec.profile.studentId || targetRec.profile.studentNumber || "").padStart(10, "0");
       const key = getRegDetailKey(sId, booking);
       setRegDetailsCache((prev) => ({ ...prev, [key]: res }));
 
       const cd = (res.details && res.details.courseDetails) || {};
       const ch = (res.details && res.details.changeData) || {};
+      const pt = (res.details && res.details.placementTest) || {};
       const matched = res.matchedRow || {};
       const regRows = Array.isArray(res.registrations) ? res.registrations : [];
-      const actualStart = cd.begin || matched.startDate || "";
-      const actualEnd = cd.end || matched.endDate || "";
+      const actualStart = pt.date || cd.begin || matched.startDate || "";
+      const actualEnd = pt.date || cd.end || matched.endDate || "";
+      const ptTimeSlot = pt.timeSlot || "";
+      const ptAttendance = pt.attendanceStatus || "";
       const createdDate = (ch.created && ch.created.date) || "";
       const createdTime = (ch.created && ch.created.time) || "";
 
@@ -1752,57 +2261,81 @@
           .toLowerCase();
       const begLetter = (s) => String(s || "").match(/\bbeg\s*([a-e])\b/i)?.[1]?.toLowerCase() || "";
 
-      let changed = false;
-      const updatedBookings = (current.bookings || []).map((b) => {
-        const isClickedRow =
-          b.className === booking.className &&
-          b.session === booking.session &&
-          b.status === booking.status;
-        if (isClickedRow && (actualStart || actualEnd || createdDate)) {
-          changed = true;
-          return {
-            ...b,
-            actualStartDate: actualStart || b.actualStartDate,
-            actualEndDate: actualEnd || b.actualEndDate,
-            bookingDate: b.bookingDate || createdDate || b.bookingDate,
-            bookingTime: b.bookingTime || createdTime || b.bookingTime,
-          };
-        }
-        // Backfill ALL matching active rows returned in SAP LIST_VIEW in the same pass
-        if (regRows.length > 0 && b.className) {
-          const bKey = normClsKey(b.className);
-          const bBeg = begLetter(b.className);
-          const bSt = String(b.status || "").toLowerCase();
-          const rowHit = regRows.find((r) => {
-            const rKey = normClsKey(r.className);
-            if (!rKey || !bKey) return false;
-            const rBeg = begLetter(r.className);
-            if (bBeg && rBeg && bBeg !== rBeg) return false;
-            const clsOk = bKey.startsWith(rKey) || rKey.startsWith(bKey);
-            const stOk = !bSt || !r.status || r.status.toLowerCase() === bSt;
-            return clsOk && stOk;
-          });
-          if (rowHit && (rowHit.startDate || rowHit.endDate)) {
-            if (b.actualStartDate !== rowHit.startDate || b.actualEndDate !== rowHit.endDate) {
-              changed = true;
-              return {
-                ...b,
-                actualStartDate: rowHit.startDate || b.actualStartDate,
-                actualEndDate: rowHit.endDate || b.actualEndDate,
-              };
+      const applyUpdates = (bookingsArr) => {
+        let didChange = false;
+        const nextList = (bookingsArr || []).map((b) => {
+          const isClickedRow =
+            b.className === booking.className &&
+            b.session === booking.session &&
+            b.status === booking.status;
+          if (isClickedRow && (actualStart || actualEnd || ptTimeSlot || ptAttendance || createdDate)) {
+            didChange = true;
+            return {
+              ...b,
+              actualStartDate: actualStart || b.actualStartDate,
+              actualEndDate: actualEnd || b.actualEndDate,
+              appointmentTimeSlot: ptTimeSlot || b.appointmentTimeSlot,
+              attendanceStatus: ptAttendance || b.attendanceStatus,
+              bookingDate: b.bookingDate || createdDate || b.bookingDate,
+              bookingTime: b.bookingTime || createdTime || b.bookingTime,
+            };
+          }
+          // Backfill ALL matching active rows returned in SAP LIST_VIEW in the same pass
+          if (regRows.length > 0 && b.className) {
+            const bKey = normClsKey(b.className);
+            const bBeg = begLetter(b.className);
+            const bSt = String(b.status || "").toLowerCase();
+            const rowHit = regRows.find((r) => {
+              const rKey = normClsKey(r.className);
+              if (!rKey || !bKey) return false;
+              const rBeg = begLetter(r.className);
+              if (bBeg && rBeg && bBeg !== rBeg) return false;
+              const clsOk = bKey.startsWith(rKey) || rKey.startsWith(bKey);
+              const stOk = !bSt || !r.status || r.status.toLowerCase() === bSt;
+              return clsOk && stOk;
+            });
+            if (rowHit && (rowHit.startDate || rowHit.endDate)) {
+              if (b.actualStartDate !== rowHit.startDate || b.actualEndDate !== rowHit.endDate) {
+                didChange = true;
+                return {
+                  ...b,
+                  actualStartDate: rowHit.startDate || b.actualStartDate,
+                  actualEndDate: rowHit.endDate || b.actualEndDate,
+                };
+              }
             }
           }
-        }
-        return b;
+          return b;
+        });
+        return { didChange, nextList };
+      };
+
+      setCache((prev) => {
+        const base = prev[sId] || targetRec;
+        const { didChange, nextList } = applyUpdates(base.bookings);
+        if (!didChange) return prev;
+        return { ...prev, [sId]: { ...base, bookings: nextList } };
       });
 
-      if (changed) {
-        const updatedCurr = { ...current, bookings: updatedBookings };
-        setCurrent((curr) =>
-          curr && curr.profile && String(curr.profile.studentId || "").padStart(10, "0") === sId ? updatedCurr : curr
-        );
-        setCache((prev) => ({ ...prev, [sId]: updatedCurr }));
-      }
+      setCurrent((curr) => {
+        if (!curr || !curr.profile || String(curr.profile.studentId || "").padStart(10, "0") !== sId) return curr;
+        const { didChange, nextList } = applyUpdates(curr.bookings);
+        return didChange ? { ...curr, bookings: nextList } : curr;
+      });
+
+      setSelectedBookingDetail((sel) => {
+        if (!sel) return sel;
+        if (sel.className === booking.className && sel.session === booking.session && sel.status === booking.status) {
+          return {
+            ...sel,
+            actualStartDate: actualStart || sel.actualStartDate,
+            actualEndDate: actualEnd || sel.actualEndDate,
+            appointmentTimeSlot: ptTimeSlot || sel.appointmentTimeSlot,
+            attendanceStatus: ptAttendance || sel.attendanceStatus,
+          };
+        }
+        return sel;
+      });
     }
 
     function handleSelectRegistrationRow(row) {
@@ -1832,11 +2365,40 @@
       );
     }
 
+    async function handleRefreshBalance() {
+      if (!current || !current.profile || balanceRefreshing) return;
+      const sId = String(current.profile.studentId || "").padStart(10, "0");
+      if (!sId || sId === "0000000000") return;
+      setBalanceRefreshing(true);
+      try {
+        const freshBal = await Svc.fetchStudentAccountBalance(sId, null, true);
+        if (freshBal) {
+          const cleanBal = { ...freshBal, loading: false };
+          setCurrent((curr) => {
+            if (!curr || !curr.profile || String(curr.profile.studentId || "").padStart(10, "0") !== sId) return curr;
+            return { ...curr, profile: { ...curr.profile, accountBalance: cleanBal } };
+          });
+          setCache((prev) => {
+            const base = prev[sId];
+            if (!base || !base.profile) return prev;
+            return { ...prev, [sId]: { ...base, profile: { ...base.profile, accountBalance: cleanBal } } };
+          });
+        }
+      } catch (e) {
+        console.warn("Balance refresh failed:", e);
+      } finally {
+        setBalanceRefreshing(false);
+      }
+    }
+
     const ctx = { query, setQuery, runSearch, clear, loading, step, error, setError, results, current, model, pricing, inputRef, cache,
+      recentStudents,
       pick: (r) => openRow(r), openSettings: () => setSettings(true),
       bookingOpen, onToggleBooking: () => setBookingOpen((v) => !v),
       onRebookCancelled: handleRebookCancelled,
       onInspectBooking: (b) => setSelectedBookingDetail(b),
+      onRefreshBalance: handleRefreshBalance,
+      balanceRefreshing,
       setPage,
       studentTab, setStudentTab };
 

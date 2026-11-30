@@ -150,32 +150,36 @@
       };
     }
 
-    // 6. Early Years / Pre-School (Ducks = EY2, Owls = EY3)
-    if (/Early\s*Years|Pre-School|Ducks|Owls|\bEY\d?\b/i.test(lvl)) {
+    // 6. Early Years / Learning Time with Timmy (SAP Course Code = <BRANCH>-LTWT)
+    // Inside LTWT, Ducks (4y / EY2) vs Owls (5y / EY3) and lesson counts are filtered on the loaded classes!
+    if (/Early\s*Years|Pre-School|Ducks|Owls|\bEY\d?\b|\bLTWT\b|Timmy/i.test(lvl)) {
       if (/Owls|\bEY3\b|Years\s*3/i.test(lvl)) {
         return {
-          courseCode: `${b}-EY3`,
-          courseSuffix: "EY3",
-          courseType: "YL",
+          courseCode: `${b}-LTWT`,
+          courseSuffix: "LTWT",
+          courseType: "EY",
+          eyGroup: "Owls",
           academicLevelKey: "0202",
-          subLevelFilter: "Owls",
-          label: "Early Years 3 (Owls)",
+          subLevelFilter: "",
+          label: "Early Years (Owls • 5y)",
         };
       }
       if (/Ducks|\bEY2\b|Years\s*2/i.test(lvl)) {
         return {
-          courseCode: `${b}-EY2`,
-          courseSuffix: "EY2",
-          courseType: "YL",
+          courseCode: `${b}-LTWT`,
+          courseSuffix: "LTWT",
+          courseType: "EY",
+          eyGroup: "Ducks",
           academicLevelKey: "0201",
-          subLevelFilter: "Ducks",
-          label: "Early Years 2 (Ducks)",
+          subLevelFilter: "",
+          label: "Early Years (Ducks • 4y)",
         };
       }
       return {
-        courseCode: `${b}-EY`,
-        courseSuffix: "EY",
-        courseType: "YL",
+        courseCode: `${b}-LTWT`,
+        courseSuffix: "LTWT",
+        courseType: "EY",
+        eyGroup: "",
         academicLevelKey: "0200",
         subLevelFilter: "",
         label: "Early Years",
@@ -652,7 +656,7 @@
       if (!km || !vm) continue;
       const gKey = km[1];
       const gName = cleanSapCellText(vm[1]);
-      if (/^0500\d{3,6}$/.test(gKey) && gName) {
+      if ((/^0500\d{3,6}$/.test(gKey) || (/^(?:0100|5000)\d{3,6}$/.test(gKey) && /british\s*council|teaching\s*centre|egypt|\beg\b/i.test(gName))) && gName) {
         if (!seenCentreKeys.has(gKey)) {
           seenCentreKeys.add(gKey);
           centreOptions.push({ key: gKey, label: gName });
@@ -667,7 +671,7 @@
         guardiansList.push({ key: gKey, name: gName || gKey });
       }
       if (!guardianComboId) {
-        const beforeLib = dec.slice(Math.max(0, gm.index - 1500), gm.index);
+        const beforeLib = dec.slice(Math.max(0, lm.index - 1500), lm.index);
         const libPM = Array.from(beforeLib.matchAll(/<div[^>]*\bid="(WD[0-9A-F]+)"[^>]*\bct="LIB_P"/gi));
         if (libPM.length > 0) {
           const lastLibId = libPM[libPM.length - 1][1];
@@ -812,10 +816,13 @@
     return String(str)
       .replace(/([A-Za-z])(\d{1,2}:\d{2})/g, "$1 $2")
       .replace(/\b(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)\b/gi, (_, h, m, s, mer) => {
-        return to24HourStr(h, m, mer, s || "");
+        const cleanSec = s && s !== "00" ? s : "";
+        return to24HourStr(h, m, mer, cleanSec);
       })
-      .replace(/\b(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})\b/g, (_, h1, m1, h2, m2) => {
-        return `${h1.padStart(2, "0")}:${m1} - ${h2.padStart(2, "0")}:${m2}`;
+      .replace(/\b(\d{1,2}):(\d{2})(?::(\d{2}))?\s*[-–]\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\b/g, (_, h1, m1, s1, h2, m2, s2) => {
+        const left = `${h1.padStart(2, "0")}:${m1}${s1 && s1 !== "00" ? ":" + s1 : ""}`;
+        const right = `${h2.padStart(2, "0")}:${m2}${s2 && s2 !== "00" ? ":" + s2 : ""}`;
+        return `${left} - ${right}`;
       });
   }
 
@@ -823,11 +830,11 @@
     if (!str) return "";
     const as24 = formatClassTime24h(str);
     return as24
-      .replace(/\b(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})\b/g, (_, h1, m1, h2, m2) => {
-        return `${to12HourStr(h1, m1)} - ${to12HourStr(h2, m2)}`;
+      .replace(/\b(\d{1,2}):(\d{2})(?::(\d{2}))?\s*[-–]\s*(\d{1,2}):(\d{2})(?::(\d{2}))?\b/g, (_, h1, m1, s1, h2, m2, s2) => {
+        return `${to12HourStr(h1, m1, s1 && s1 !== "00" ? s1 : "")} - ${to12HourStr(h2, m2, s2 && s2 !== "00" ? s2 : "")}`;
       })
       .replace(/\b([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?\b(?!\s*(?:AM|PM|am|pm))/g, (_, h1, m1, s1) => {
-        return to12HourStr(h1, m1, s1 || "");
+        return to12HourStr(h1, m1, s1 && s1 !== "00" ? s1 : "");
       });
   }
 
@@ -863,6 +870,8 @@
     };
   }
 
+  let lastVListHeaderMap = {};
+
   function parseRegistrationClasses(rawXml) {
     const unescaped = String(rawXml || "")
       .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
@@ -872,60 +881,110 @@
     const classes = [];
     const tableId = findVListTableId(dec) || "WD0592";
 
+    // Discover V_LIST column header positions (persisted across vertical scroll delta updates)
+    const hdrTblRe = new RegExp(`<table[^>]*id="${tableId}-mrss-hdr-none-content"[^>]*>([\\s\\S]*?)<\\/table>`, "i");
+    const hdrM = dec.match(hdrTblRe) || dec.match(/<table[^>]*-mrss-hdr-none-content"[^>]*>([\s\S]*?)<\/table>/i);
+    if (hdrM && hdrM[1] && !/LIST_VIEW\.TAC_FPM_CE/i.test(hdrM[1])) {
+      const thMatches = Array.from(hdrM[1].matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/gi));
+      if (thMatches.length >= 4) {
+        const nextMap = {};
+        thMatches.forEach((tm, idx) => {
+          const fullTh = tm[0];
+          const txt = cleanSapCellText(tm[1].replace(/<[^>]+>/g, " "));
+          const combined = `${txt} ${fullTh}`;
+          if (/E_STEXT_E|^Class\b|Class\s*Desc/i.test(combined) && nextMap.className === undefined) nextMap.className = idx;
+          else if (/EV_BEGDA_E|Start\s*Date|\bBegin\b/i.test(combined) && nextMap.startDate === undefined) nextMap.startDate = idx;
+          else if (/EV_ENDDA_E|End\s*Date|\bEnd\b/i.test(combined) && nextMap.endDate === undefined) nextMap.endDate = idx;
+          else if (/F_SHORT_E|\bLocation\b|\bRoom\b/i.test(combined) && nextMap.location === undefined) nextMap.location = idx;
+          else if (/SM_LEVEL|Academic\s*Level|\bLevel\b|Sub[\s-]*level/i.test(combined) && nextMap.academicLevel === undefined) nextMap.academicLevel = idx;
+          else if (/PERYR_E|Academic\s*Year|\bYear\b/i.test(combined) && nextMap.year === undefined) nextMap.year = idx;
+          else if (/PERIT_E|Academic\s*Session|\bSession\b|\bPeriod\b/i.test(combined) && nextMap.session === undefined) nextMap.session = idx;
+          else if (/CAPA_REMAIN|Remain|Free\s*Cap|Avail.*Cap|Available\s*Seats|\bSeats\b/i.test(combined) && nextMap.remainCap === undefined) nextMap.remainCap = idx;
+          else if (/CAPA_MAX|Max.*Cap/i.test(combined) && nextMap.maxCap === undefined) nextMap.maxCap = idx;
+          else if (/D_STEXT_E|Event\s*type|Event\s*Pkg|Package|Lessons?|Lectures?|Sessions?/i.test(combined) && nextMap.eventType === undefined) nextMap.eventType = idx;
+        });
+        if (Object.keys(nextMap).length >= 3) {
+          lastVListHeaderMap = nextMap;
+        }
+      }
+    }
+
     const rowRegex = /<tr[^>]+rr="(\d+)"[^>]*>([\s\S]*?)<\/tr>/gi;
     let rm;
     while ((rm = rowRegex.exec(dec)) !== null) {
       const rr = parseInt(rm[1], 10);
       if (!rr || rr < 1) continue;
       const rowTag = rm[0];
+      if (/LIST_VIEW\./i.test(rowTag)) continue;
       const rowHtml = rm[2];
+      if (/LIST_VIEW\.TAC_FPM_CE|LIST_VIEW\.SM_SHORT_FPM_CE/i.test(rowHtml)) continue;
 
       const rowTblM = rowTag.match(/id="(WD[0-9A-F]+)-mrss-cont/i);
       const rowTableId = rowTblM ? rowTblM[1] : tableId;
 
-      const getField = (hintCode) => {
+      // Extract ordered data cells (td[subct="STC"]) for reliable header-index fallback & full row scanning
+      const stcCells = Array.from(rowHtml.matchAll(/<td\b[^>]*\bsubct="STC"[^>]*>([\s\S]*?)<\/td>/gi)).map((m) => {
+        const cellInner = m[1];
+        const inp = cellInner.match(/<input[^>]+value="([^"]*)"/i);
+        if (inp && inp[1]) return cleanSapCellText(inp[1]);
+        return cleanSapCellText(cellInner.replace(/<[^>]+>/g, " "));
+      });
+
+      const getField = (hintCode, colKey) => {
         const tdRe = new RegExp(`<td[^>]*V_LIST\\.${hintCode}[^>]*>([\\s\\S]*?)<\\/td>`, "i");
         const tdM = rowHtml.match(tdRe);
         if (tdM) {
           const content = tdM[1];
           const inpM = content.match(/<input[^>]+value="([^"]*)"/i);
           if (inpM) return cleanSapCellText(inpM[1]);
-          const spans = content.match(/<span[^>]*>([^<]+)<\/span>/gi);
-          if (spans && spans.length > 0) {
-            for (let i = spans.length - 1; i >= 0; i--) {
-              const textM = spans[i].match(/<span[^>]*>([^<]+)<\/span>/i);
-              if (textM && textM[1] && textM[1].trim()) {
-                const t = cleanSapCellText(textM[1]);
-                if (t && t !== "&nbsp;") return t;
-              }
-            }
-          }
+          const stripped = cleanSapCellText(content.replace(/<[^>]+>/g, " "));
+          if (stripped && stripped !== "&nbsp;") return stripped;
         }
-        const reSpan = new RegExp(`V_LIST\\.${hintCode}[^>]*>([\\s\\S]*?)<\\/span>`, "i");
-        const mSpan = rowHtml.match(reSpan);
-        if (mSpan && mSpan[1]) return cleanSapCellText(mSpan[1]);
+        const reTag = new RegExp(`V_LIST\\.${hintCode}[^>]*>([\\s\\S]*?)<\\/(?:span|div|a)`, "i");
+        const mTag = rowHtml.match(reTag);
+        if (mTag && mTag[1]) {
+          const cleaned = cleanSapCellText(mTag[1].replace(/<[^>]+>/g, " "));
+          if (cleaned && cleaned !== "&nbsp;") return cleaned;
+        }
         const reInput = new RegExp(`<input[^>]+V_LIST\\.${hintCode}[^>]*value="([^"]*)"`, "i");
         const mInp = rowHtml.match(reInput);
         if (mInp && mInp[1]) return cleanSapCellText(mInp[1]);
         const reInput2 = new RegExp(`<input[^>]+value="([^"]*)"[^>]*V_LIST\\.${hintCode}`, "i");
         const mInp2 = rowHtml.match(reInput2);
         if (mInp2 && mInp2[1]) return cleanSapCellText(mInp2[1]);
+        if (colKey && lastVListHeaderMap[colKey] !== undefined && stcCells[lastVListHeaderMap[colKey]]) {
+          return stcCells[lastVListHeaderMap[colKey]];
+        }
         return "";
       };
 
-      const className = getField("E_STEXT_E");
+      const className = getField("E_STEXT_E", "className");
       if (!className) continue;
 
-      const startDate = getField("EV_BEGDA_E");
-      const endDate = getField("EV_ENDDA_E");
-      const location = getField("F_SHORT_E");
-      const academicLevel = getField("SM_LEVEL_E");
-      const year = getField("PERYR_E");
-      const session = getField("PERIT_E");
-      const remainCapRaw = getField("CAPA_REMAIN_E");
+      const startDate = getField("EV_BEGDA_E", "startDate");
+      const endDate = getField("EV_ENDDA_E", "endDate");
+      const location = getField("F_SHORT_E", "location");
+      let academicLevel = getField("SM_LEVEL_E", "academicLevel") || getField("SM_LEVEL_STEXT_E");
+      const year = getField("PERYR_E", "year");
+      const session = getField("PERIT_E", "session");
+      const remainCapRaw = getField("CAPA_REMAIN_E", "remainCap") || getField("FREE_CAPA_E");
       const optCapRaw = getField("CAPA_OPTIMUM_E");
-      const maxCapRaw = getField("CAPA_MAXIMUM_E");
-      const eventType = getField("D_STEXT_E");
+      const maxCapRaw = getField("CAPA_MAXIMUM_E", "maxCap");
+      let eventType = getField("D_STEXT_E", "eventType") || getField("D_SHORT_E");
+
+      const allCellsText = stcCells.filter(Boolean).join(" | ");
+      if (!academicLevel) {
+        if (/\bowls\b|\bey\s*3\b|early\s*years\s*3|pre[\s-]*school\s*2/i.test(`${className} ${allCellsText}`)) {
+          academicLevel = "Owls (EY3)";
+        } else if (/\bducks\b|\bey\s*2\b|early\s*years\s*2|pre[\s-]*school\s*1/i.test(`${className} ${allCellsText}`)) {
+          academicLevel = "Ducks (EY2)";
+        }
+      }
+      const lessonMatch = `${eventType} ${className} ${allCellsText}`.match(/\b(\d{1,2})\s*(?:Lessons?|L\b|Sessions?|Lectures?)/i);
+      const lessonCount = lessonMatch ? parseInt(lessonMatch[1], 10) : null;
+      if (!eventType && lessonCount) {
+        eventType = `${lessonCount} Lessons`;
+      }
 
       const scMatch = rowHtml.match(/<td[^>]+id="(WD[0-9A-F]+)"[^>]*subct="SC"/i) ||
         rowHtml.match(/<td[^>]+subct="SC"[^>]*id="(WD[0-9A-F]+)"/i);
@@ -967,6 +1026,8 @@
         optCapacity: optCapRaw || "",
         maxCapacity: maxCap,
         eventType,
+        lessonCount,
+        _allCellsText: allCellsText,
       });
     }
 
@@ -1163,10 +1224,7 @@
     if (!rawCourse || rawCourse === "—" || rawCourse.length < 3) {
       const cls = String(b.className || "");
       const desc = String(b.courseDescription || "");
-      if (/Ducks|\bEY2\b|Early Years 2/i.test(cls) || /Ducks|Early Years 2/i.test(desc)) rawCourse = `${centre.code}-EY2`;
-      else if (/Owls|\bEY3\b|Early Years 3/i.test(cls) || /Owls|Early Years 3/i.test(desc)) rawCourse = `${centre.code}-EY3`;
-      else if (/Early Years 1|\bEY1\b/i.test(cls) || /Early Years 1/i.test(desc)) rawCourse = `${centre.code}-EY1`;
-      else if (/Early Years|\bEY\b/i.test(cls) || /Early Years/i.test(desc)) rawCourse = `${centre.code}-EY`;
+      if (/LTWT|Timmy|Ducks|Owls|\bEY[1-3]?\b|Early Years/i.test(cls) || /LTWT|Timmy|Ducks|Owls|Early Years/i.test(desc)) rawCourse = `${centre.code}-LTWT`;
       else if (/PriPlus1|\bPP1\b/i.test(cls) || /Primary Plus 1/i.test(desc)) rawCourse = `${centre.code}-PP1`;
       else if (/PriPlus2|\bPP2\b/i.test(cls) || /Primary Plus 2/i.test(desc)) rawCourse = `${centre.code}-PP2`;
       else if (/PriPlus3|\bPP3\b/i.test(cls) || /Primary Plus 3/i.test(desc)) rawCourse = `${centre.code}-PP3`;
@@ -1281,11 +1339,24 @@
     return currency ? `${signed} ${currency}` : signed;
   }
 
+  function readInputOrLsdataValue(inp) {
+    if (!inp) return "";
+    if (inp.type === "checkbox") return inp.checked ? "Yes" : "No";
+    let v = inp.value || (inp.getAttribute && inp.getAttribute("value")) || "";
+    if (!v && inp.getAttribute) {
+      const ls = inp.getAttribute("lsdata") || "";
+      const mVal = ls.match(/["'](?:value|1|0)["']\s*:\s*["']([^"']+)["']/i);
+      if (mVal && mVal[1] && !/^(?:STANDARD|NONE|TRUE|FALSE)$/i.test(mVal[1])) {
+        v = mVal[1];
+      }
+    }
+    return stripSapPlaceholderText(v);
+  }
+
   function extractSapNodeValue(el) {
     if (!el) return "";
     if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") {
-      if (el.type === "checkbox") return el.checked ? "Yes" : "No";
-      return stripSapPlaceholderText(el.value || el.getAttribute("value") || "");
+      return readInputOrLsdataValue(el);
     }
     const role = (el.getAttribute && el.getAttribute("role")) || "";
     const ct = (el.getAttribute && el.getAttribute("ct")) || "";
@@ -1299,9 +1370,7 @@
       if (innerInputs.length === 1 && innerInputs[0].type === "checkbox") {
         return innerInputs[0].checked ? "Yes" : "No";
       }
-      const vals = innerInputs
-        .map((inp) => (inp.type === "checkbox" ? (inp.checked ? "Yes" : "No") : stripSapPlaceholderText(inp.value || inp.getAttribute("value") || "")))
-        .filter(Boolean);
+      const vals = innerInputs.map((inp) => readInputOrLsdataValue(inp)).filter(Boolean);
       return vals.join(" ");
     }
     // Clone and strip SAP hidden accessibility / screen-reader helper spans before reading textContent
@@ -1708,6 +1777,22 @@
       return { user, date, time, raw: joined.join(" ") };
     };
 
+    let ptDate = pick("date", "test date", "appointment date", "consultation date");
+    let ptTimeSlot = pick("time slot", "timeslot", "time");
+    let ptAttendanceStatus = pick("attendance status", "attendance");
+
+    // Fallback scan of ComboBox / Input values inside Placement test section if label `for` was indirect
+    if (!ptTimeSlot || !ptDate) {
+      const allInputs = Array.from(root.querySelectorAll("input"));
+      for (const inp of allInputs) {
+        const v = readInputOrLsdataValue(inp);
+        if (!v) continue;
+        if (!ptTimeSlot && /^\d{1,2}:\d{2}(?::\d{2})?\s*[-–]\s*\d{1,2}:\d{2}(?::\d{2})?/.test(v)) {
+          ptTimeSlot = v;
+        }
+      }
+    }
+
     return {
       itemTotal: {
         payableAmount: pick("payable amount"),
@@ -1719,6 +1804,11 @@
         instalmentType: pick("instalment type", "installment type"),
         bankInstalment: pick("bank instalment", "bank installment"),
       },
+      placementTest: {
+        date: ptDate,
+        timeSlot: ptTimeSlot,
+        attendanceStatus: ptAttendanceStatus,
+      },
       courseDetails: {
         course: pick("course"),
         year: pick("year"),
@@ -1726,8 +1816,8 @@
         origin: pick("origin"),
         status: pick("status"),
         className: pick("class"),
-        begin: pick("begin", "start date"),
-        end: pick("end", "end date"),
+        begin: pick("begin", "start date") || ptDate,
+        end: pick("end", "end date") || ptDate,
         cancDate: pick("canc.date", "canc. date", "cancellation date"),
         reason: pick("reason"),
       },

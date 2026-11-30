@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>SAP Hub — Automated Test Suite</title>
+  <link rel="stylesheet" href="/styles.css?v=8.7" />
+  <style>
+    body { font-family: Inter, system-ui, sans-serif; background: #f8fafc; color: #0f172a; padding: 24px; max-width: 1020px; margin: 0 auto; }
+    .hdr { display: flex; align-items: center; justify-content: space-between; gap: 12px; background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px 20px; margin-bottom: 16px; }
+    .btn-run { background: #0b4fd1; color: #fff; border: none; border-radius: 8px; padding: 8px 16px; font-weight: 600; cursor: pointer; font-size: 13px; }
+    .btn-run.sec { background: #0f766e; }
+    .summary { display: flex; gap: 12px; margin-bottom: 16px; }
+    .stat { flex: 1; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 16px; }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-bottom: 1px solid #f1f5f9; font-size: 13px; background: #fff; }
+    .pass { color: #15803d; font-weight: 700; }
+    .fail { color: #b91c1c; font-weight: 700; background: #fef2f2; }
+    .cat { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: #eff6ff; color: #1d4ed8; margin-right: 8px; }
+    .detail { font-family: ui-monospace, monospace; font-size: 11.5px; color: #475569; }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <div>
+      <h2 style="margin:0;font-size:18px;">SAP Hub — Automated Verification Suite</h2>
+      <div style="font-size:12.5px;color:#64748b;margin-top:3px;">Tests FPL9 Account Balance, Grouped Payment Receipts, Level Engine, Notes Parser & Pricing</div>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn-run" onclick="executeSuite(false)">Run Unit & Engine Tests</button>
+      <button class="btn-run sec" onclick="executeSuite(true)">Run + Live SAP FPL9 Check</button>
+    </div>
+  </div>
+
+  <div id="summary" class="summary"></div>
+  <div id="list" style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;"></div>
+  <pre id="test-json" style="display:none;"></pre>
+
+  <script src="/sap-client.js?v=8.7"></script>
+  <script src="/sap-reg-client.js?v=8.7"></script>
+  <script src="/sap-service.js?v=8.7"></script>
+  <script src="/sap-reg-service.js?v=8.7"></script>
+  <script src="/bc-kb.js?v=8.7"></script>
+  <script src="/ui-kit.js?v=8.7"></script>
+  <script src="/test-suite.js?v=8.7"></script>
+  <script>
+    async function executeSuite(includeLive) {
+      const params = new URLSearchParams(location.search);
+      const live = includeLive || params.get("live") === "1";
+      const idsParam = params.get("ids");
+      const liveIds = idsParam ? idsParam.split(",").map(s => s.trim()).filter(Boolean) : undefined;
+      const report = await window.SapHubTests.runAllTests({ live, liveIds });
+      document.getElementById("test-json").textContent = JSON.stringify(report);
+      document.body.setAttribute("data-test-done", "1");
+      const cbUrl = params.get("cb");
+      if (cbUrl) {
+        try {
+          await fetch(cbUrl, { method: "POST", mode: "no-cors", body: JSON.stringify(report) });
+        } catch (_) {}
+      }
+
+      document.getElementById("summary").innerHTML = `
+        <div class="stat"><div style="font-size:11px;color:#64748b">STATUS</div><div style="font-size:18px;font-weight:800;color:${report.ok ? '#15803d' : '#b91c1c'}">${report.ok ? 'ALL PASSED ✓' : report.failed + ' FAILED ✗'}</div></div>
+        <div class="stat"><div style="font-size:11px;color:#64748b">TOTAL CHECKS</div><div style="font-size:18px;font-weight:800">${report.total}</div></div>
+        <div class="stat"><div style="font-size:11px;color:#64748b">PASSED</div><div style="font-size:18px;font-weight:800;color:#15803d">${report.passed}</div></div>
+        <div class="stat"><div style="font-size:11px;color:#64748b">FAILED</div><div style="font-size:18px;font-weight:800;color:${report.failed ? '#b91c1c' : '#64748b'}">${report.failed}</div></div>
+      `;
+
+      document.getElementById("list").innerHTML = report.results.map(r => `
+        <div class="row ${r.passed ? '' : 'fail'}">
+          <div><span class="cat">${r.category}</span><b>${r.name}</b></div>
+          <div style="display:flex;align-items:center;gap:12px;">
+            ${r.detail ? `<span class="detail">${r.detail}</span>` : ''}
+            <span class="${r.passed ? 'pass' : 'fail'}">${r.passed ? 'PASS ✓' : 'FAIL ✗'}</span>
+          </div>
+        </div>
+      `).join("");
+    }
+    executeSuite(false);
+  </script>
+</body>
+</html>

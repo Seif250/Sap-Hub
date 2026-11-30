@@ -12,6 +12,8 @@
   let sapLock = Promise.resolve();
   const vdom = document.createElement("div");
   const dirty = new Set();
+  const fpl9Cache = new Map(); // studentId -> { data, ts }
+  const FPL9_TTL_MS = 60000;
 
   /** Serializes all SAP Web Dynpro operations so parallel UI calls never collide on the same session */
   function withSapLock(fn) {
@@ -129,16 +131,27 @@
       }
     }
 
-    // 2. Fallback: Local server or Cloudflare edge function (/api/sap)
+    // 2. Fallback: Local server or Cloudflare edge function (/api/sap) with 1 fast retry on transient network/502-504 blip
     let resp;
-    try {
-      resp = await fetch("/api/sap", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, method, cookie, body, referer: SAP.BASE_SAP_URL }),
-      });
-    } catch (e) {
-      throw new Error("Unable to connect to SAP. Make sure the SAP Copilot Chrome Extension is installed and active in this browser, or server.ps1 is running.");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        resp = await fetch("/api/sap", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url, method, cookie, body, referer: SAP.BASE_SAP_URL }),
+        });
+        if (resp && (resp.status === 502 || resp.status === 503 || resp.status === 504) && attempt === 0 && method === "GET") {
+          await new Promise((r) => setTimeout(r, 250));
+          continue;
+        }
+        break;
+      } catch (e) {
+        if (attempt === 0 && method === "GET") {
+          await new Promise((r) => setTimeout(r, 250));
+          continue;
+        }
+        throw new Error("Unable to connect to SAP. Make sure the SAP Copilot Chrome Extension is installed and active in this browser, or server.ps1 is running.");
+      }
     }
     const data = await resp.json();
     if (!data.ok && data.error && data.error.includes("Cloudflare cannot route directly")) {
@@ -178,7 +191,7 @@
             updatedAt: extRes.updatedAt || new Date().toISOString()
           };
         }
-      } catch (e) {}
+      } catch (e) { }
     }
 
     // 2. Local or edge server (/api/get-cookies)
@@ -421,12 +434,30 @@
   }
 
   /**
-   * Fetches the student's live SAP Account Balance (FPL9) directly via SAP ITS WebGUI.
-   * Runs on its own WebGUI path so it never collides with the Web Dynpro session lock.
+   * Fetches the student's live SAP Account Balance & Payment History (FPL9) directly via SAP ITS WebGUI.
+   * Uses a tall virtual viewport (9800px) so hundreds of line items + totals load in one shot,
+   * then immediately releases the temporary WebGUI session so SAP GUI session slots never leak.
    */
-  async function fetchStudentAccountBalance(studentId, cookie) {
+  async function fetchStudentAccountBalance(studentId, cookie, forceRefresh = false) {
     const cleanId = String(studentId || "").padStart(10, "0");
     if (!cleanId || cleanId === "0000000000") return null;
+
+    if (!forceRefresh) {
+      const cachedBal = fpl9Cache.get(cleanId);
+      if (cachedBal && Date.now() - cachedBal.ts < FPL9_TTL_MS) {
+        return cachedBal.data;
+      }
+    } else {
+      fpl9Cache.delete(cleanId);
+    }
+
+    let effectiveCookie = cookie || SAP.parsePastedAuth(getCookie()).cookie;
+    if (!effectiveCookie) {
+      const synced = await fetchServerSyncedCookie();
+      if (synced && synced.cookie) {
+        effectiveCookie = SAP.parsePastedAuth(synced.cookie).cookie;
+      }
+    }
 
     // 1. Direct SAP ITS WebGUI FPL9 2-step handshake
     try {
@@ -437,7 +468,7 @@
         `P_OBJECT%3dFKKL1-GPART%252521${cleanId}%3bP_CTO%3dEA%3bDYNP_OKCODE%3donli%3b` +
         `&~nosplash=1&sap-language=EN&sap-client=100`;
 
-      const step1 = await proxy({ url: fpl9InitUrl, method: "GET", cookie });
+      const step1 = await proxy({ url: fpl9InitUrl, method: "GET", cookie: effectiveCookie });
       if (step1 && step1.ok && step1.body) {
         const html1 = String(step1.body);
         const moinMatch = html1.match(/moin\s*[:=]\s*["']([A-F0-9]+)["']/i);
@@ -448,25 +479,54 @@
         if (moinMatch && pathMatch) {
           const moin = moinMatch[1];
           const wgPath = pathMatch[1].replace(/\/$/, "");
-          const wgCookie = SAP.mergeCookies(cookie, step1.setCookie);
+          const wgCookie = SAP.mergeCookies(effectiveCookie, step1.setCookie);
           const step2Url = `${SAP.SAP_ORIGIN}${wgPath}/state/ur`;
+          const svgEnc = encodeURIComponent(SAP.SAP_ORIGIN + "/sap/public/icmandir/its/ls/theming/UR/c2/sap_fiori_3/svg/libs/SAPGUI-icons.svg");
+          const ciParams =
+            `ClientWidth=2600;ClientHeight=10000;ScreenOrientation=landscape;` +
+            `ThemedLayoutPaddingTop=16;ThemedLayoutPaddingBottom=16;ThemedLayoutPaddingLeft=48;ThemedLayoutPaddingRight=48;` +
+            `ThemedTableRowHeightStandard=33;ThemedScrollbarDimension=17;ThemedDocumentBackgroundColor=rgb(247, 247, 247);` +
+            `ThemedSvgLibs=${svgEnc};ThemedRasterHeight=32;ThemedRasterWidth=10;ThemedAbapListRasterHeight=27;ThemedAbapListRasterWidth=8;` +
+            `sapthemecat=3;ThemeID=sap_fiori_3;SapThemeID=sap_fiori_3;DeviceType=DESKTOP;Platform=Windows;` +
+            `ThemedTableRowHeight=25;sapurisfioritheme=1;theme=sap_fiori_3;sapbasetheme=sap_fiori_3;` +
+            `ThemedValueHelpWidth=1080;ThemedValueHelpHeight=700;` +
+            `~webguiScreenWidth=2600;~webguiScreenHeight=10000;~webguiUserAreaWidth=2500;~webguiUserAreaHeight=9800`;
           const step2Body =
-            `moin=${moin}&~RG_WEBGUI=X&sap-statistics=true&~path=${wgPath}` +
-            `&ClientWidth=2124&ClientHeight=1024&ScreenOrientation=landscape` +
-            `&ThemedLayoutPaddingTop=16&ThemedLayoutPaddingBottom=16&ThemedLayoutPaddingLeft=48&ThemedLayoutPaddingRight=48` +
-            `&ThemedTableRowHeightStandard=33&ThemedScrollbarDimension=17&ThemedDocumentBackgroundColor=rgb(247, 247, 247)` +
-            `&ThemedSvgLibs=${encodeURIComponent(SAP.SAP_ORIGIN + "/sap/public/icmandir/its/ls/theming/UR/c2/sap_fiori_3/svg/libs/SAPGUI-icons.svg")}` +
-            `&ThemedRasterHeight=32&ThemedRasterWidth=10&ThemedAbapListRasterHeight=27&ThemedAbapListRasterWidth=8` +
-            `&sapthemecat=3&ThemeID=sap_fiori_3&SapThemeID=sap_fiori_3&DeviceType=DESKTOP&Platform=Windows` +
-            `&ThemedTableRowHeight=25&sapurisfioritheme=1&theme=sap_fiori_3&sapbasetheme=sap_fiori_3` +
-            `&ThemedValueHelpWidth=1080&ThemedValueHelpHeight=700` +
-            `&~webguiScreenWidth=2124&~webguiScreenHeight=1024&~webguiUserAreaWidth=2028&~webguiUserAreaHeight=872` +
-            `&~ci_result=ClientWidth=2124;ClientHeight=1024;ScreenOrientation=landscape;ThemedLayoutPaddingTop=16;ThemedLayoutPaddingBottom=16;ThemedLayoutPaddingLeft=48;ThemedLayoutPaddingRight=48;ThemedTableRowHeightStandard=33;ThemedScrollbarDimension=17;ThemedDocumentBackgroundColor=rgb(247, 247, 247);ThemedSvgLibs=${encodeURIComponent(SAP.SAP_ORIGIN + "/sap/public/icmandir/its/ls/theming/UR/c2/sap_fiori_3/svg/libs/SAPGUI-icons.svg")};ThemedRasterHeight=32;ThemedRasterWidth=10;ThemedAbapListRasterHeight=27;ThemedAbapListRasterWidth=8;sapthemecat=3;ThemeID=sap_fiori_3;SapThemeID=sap_fiori_3;DeviceType=DESKTOP;Platform=Windows;ThemedTableRowHeight=25;sapurisfioritheme=1;theme=sap_fiori_3;sapbasetheme=sap_fiori_3;ThemedValueHelpWidth=1080;ThemedValueHelpHeight=700;~webguiScreenWidth=2124;~webguiScreenHeight=1024;~webguiUserAreaWidth=2028;~webguiUserAreaHeight=872`;
+            `moin=${moin}&~RG_WEBGUI=X&sap-statistics=true&~path=${wgPath}&` +
+            ciParams.replace(/;/g, "&") +
+            `&~ci_result=${ciParams}`;
 
           const step2 = await proxy({ url: step2Url, method: "POST", cookie: wgCookie, body: step2Body });
-          if (step2 && step2.ok && step2.body && step2.body.includes("urColorTotal")) {
-            return SAP.parseAccountBalance(step2.body);
+          const wgCookie2 = SAP.mergeCookies(wgCookie, step2 && step2.setCookie);
+
+          // Always release the temporary ITS WebGUI session slot asynchronously so 6+ student lookups never hit GUI session limits
+          const releaseWebGui = () => {
+            proxy({
+              url: `${step2Url}?~singleTransaction=1`,
+              method: "POST",
+              cookie: wgCookie2,
+              body: `moin=${moin}&~WEBGUI_EXIT=X`,
+            }).catch(() => {});
+          };
+
+          if (step2 && step2.ok && step2.body) {
+            const bodyStr = String(step2.body);
+            const hasValidFpl9 =
+              bodyStr.includes("userarealist0") ||
+              bodyStr.includes("urColorTotal") ||
+              bodyStr.includes("No items selected") ||
+              bodyStr.includes("wnd[0]/usr/lbl[");
+
+            if (hasValidFpl9) {
+              const parsedBal = SAP.parseAccountBalance(bodyStr);
+              releaseWebGui();
+              if (parsedBal && parsedBal.fetchedFromSap) {
+                fpl9Cache.set(cleanId, { data: parsedBal, ts: Date.now() });
+                return parsedBal;
+              }
+            }
           }
+          releaseWebGui();
         }
       }
     } catch (e) {
@@ -496,69 +556,119 @@
    * then re-runs level detection on the note bodies. Mutates notesData. Max 3 notes per student.
    */
   async function readNoteBodies(sess, notesPanelXml, notesData) {
-    const ctl = SAP.findNoteControls(notesPanelXml);
+    const ctl = SAP.findNoteControls(notesPanelXml, vdom);
     if (!ctl.tableId || !ctl.displayBtnId || !ctl.rows.length) return;
-    const toOpen = ctl.rows.filter((r) => !SAP.titleRevealsLevel(r.title)).slice(0, 3);
+    // ctl.rows is already sorted newest-first! Open up to 5 recent notes whose body isn't loaded yet
+    const toOpen = ctl.rows
+      .filter((r) => {
+        const existing = notesData.notesList.find(
+          (n) => n.title === r.title && (!r.createdOn || !n.createdOn || n.createdOn === r.createdOn)
+        );
+        const alreadyHasBody = Boolean(existing && existing.text && existing.text !== existing.title);
+        return !alreadyHasBody;
+      })
+      .slice(0, 5);
+
+    let activeTableId = ctl.tableId;
+    let activeDisplayBtnId = ctl.displayBtnId;
 
     for (const r of toOpen) {
       try {
-        const selQueue = SAP.buildNoteCellSelectQueue(ctl.tableId, r.cellId, r.focusId, r.rowIndex, r.colIndex);
-        const dispQueue = SAP.buildButtonPressQueue(ctl.displayBtnId);
-        // Combine row select + Display Note button press into 1 round-trip instead of 2
-        const combinedQueue = selQueue.replace(/~E001Form_Request[\s\S]*$/, "") + "~E001" + dispQueue;
+        const rowTblId = r.tableId || activeTableId;
+        // Step 1 (exact SAP browser protocol): Select note cell with full FocusInfo (iRowIndex, iColIndex, sApplyControlId)
+        // so SAP marks the row on the server and enables the "Display note" button!
+        const selQueue = SAP.buildNoteCellSelectQueue(rowTblId, r.cellId, r.focusId, r.rowIndex, r.colIndex);
+        const selRes = await proxy({
+          url: sess.contextUrl, method: "POST", cookie: sess.cookie,
+          body: postBody(sess.secureId, selQueue)
+        });
+        if (!selRes.ok) continue;
+        sess.cookie = SAP.mergeCookies(sess.cookie, selRes.setCookie);
+        SAP.applySapDeltaUpdates(selRes.body || "", vdom);
+
+        const postSelCtl = SAP.findNoteControls(selRes.body || "", vdom);
+        if (postSelCtl.tableId) activeTableId = postSelCtl.tableId;
+        if (postSelCtl.displayBtnId) activeDisplayBtnId = postSelCtl.displayBtnId;
+
+        // Step 2 (exact SAP browser protocol): Press "Display note" button to open WDWL1 popup and read <textarea>
         const disp = await proxy({
           url: sess.contextUrl, method: "POST", cookie: sess.cookie,
-          body: postBody(sess.secureId, combinedQueue)
+          body: postBody(sess.secureId, SAP.buildButtonPressQueue(activeDisplayBtnId))
         });
-        if (!disp.ok) continue;
+        if (!disp || !disp.ok) continue;
         sess.cookie = SAP.mergeCookies(sess.cookie, disp.setCookie);
+        SAP.applySapDeltaUpdates(disp.body || "", vdom);
         const pop = SAP.parseNotePopup(disp.body);
 
-        // Always close the popup so the SAP session stays on the student screen
-        const cls = await proxy({
-          url: sess.contextUrl, method: "POST", cookie: sess.cookie,
-          body: postBody(sess.secureId, SAP.buildPopupCloseQueue(pop.popupId))
-        });
-        if (cls.ok) {
-          sess.cookie = SAP.mergeCookies(sess.cookie, cls.setCookie);
-          SAP.applySapDeltaUpdates(cls.body || "", vdom);
+        // Step 3: Close WDWL1 popup cleanly so the SAP session remains on the Student screen
+        if (pop.popupOpened || pop.text) {
+          const cls = await proxy({
+            url: sess.contextUrl, method: "POST", cookie: sess.cookie,
+            body: postBody(sess.secureId, SAP.buildPopupCloseQueue(pop.popupId))
+          });
+          if (cls.ok) {
+            sess.cookie = SAP.mergeCookies(sess.cookie, cls.setCookie);
+            SAP.applySapDeltaUpdates(cls.body || "", vdom);
+            const postCloseCtl = SAP.findNoteControls(cls.body || "", vdom);
+            if (postCloseCtl.tableId) activeTableId = postCloseCtl.tableId;
+            if (postCloseCtl.displayBtnId) activeDisplayBtnId = postCloseCtl.displayBtnId;
+          }
         }
 
         if (pop.text) {
-          let entry = notesData.notesList.find((n) => n.title === r.title && (!n.text || n.text === n.title));
-          const lvl = SAP.detectLevelFromNotesText(`${r.title || ""} ${pop.text}`);
+          // Match exact note row by (title + createdOn) first so multiple "New note" entries on different dates never collide
+          let entry =
+            notesData.notesList.find(
+              (n) => n.title === r.title && r.createdOn && n.createdOn === r.createdOn && (!n.text || n.text === n.title)
+            ) ||
+            notesData.notesList.find((n) => n.title === r.title && (!n.text || n.text === n.title)) ||
+            notesData.notesList.find((n) => n.title === r.title && r.createdOn && n.createdOn === r.createdOn);
+
+          // Detect level from pure note body FIRST so generic titles like "New note" never interfere!
+          const bodyLvl = SAP.detectLevelFromNotesText(pop.text);
+          const combinedLvl = bodyLvl.detectedLevel
+            ? bodyLvl
+            : SAP.detectLevelFromNotesText(`${r.title || ""} ${pop.text}`);
+
           if (entry) {
             entry.text = pop.text;
-            if (lvl.detectedLevel) {
-              entry.detectedLevel = lvl.detectedLevel;
-              entry.isNoLevel = lvl.isNoLevel;
+            if (combinedLvl.detectedLevel) {
+              entry.detectedLevel = combinedLvl.detectedLevel;
+              entry.isNoLevel = combinedLvl.isNoLevel;
             }
           } else {
             entry = {
-              type: "Note Detail",
+              type: "OLC / Advising",
               title: r.title,
+              createdOn: r.createdOn || "",
               text: pop.text,
-              detectedLevel: lvl.detectedLevel,
-              isNoLevel: lvl.isNoLevel,
-              dateNum: 0,
+              detectedLevel: combinedLvl.detectedLevel,
+              isNoLevel: combinedLvl.isNoLevel,
+              dateNum: r.dateNum || SAP.parseSapDateToNum(r.createdOn || ""),
             };
             notesData.notesList.push(entry);
           }
           notesData.rawNotesList.push(`${r.title}: ${pop.text}`);
-          const sortedWithLevel = notesData.notesList
-            .filter((n) => n.detectedLevel)
-            .sort((a, b) => (b.dateNum || 0) - (a.dateNum || 0));
-          if (sortedWithLevel.length > 0) {
-            notesData.detectedLevel = sortedWithLevel[0].detectedLevel;
-            notesData.isNoLevel = sortedWithLevel[0].isNoLevel;
-            notesData.detectedLevelDate = sortedWithLevel[0].createdOn || "";
-            notesData.detectedLevelDateNum = sortedWithLevel[0].dateNum || 0;
-            break;
-          }
         }
       } catch (e) {
         console.warn("Could not open note", r.title, e);
       }
+    }
+
+    // Recompute authoritative newest level across ALL notes (newest date first; specific level beats generic A0 on same date)
+    const isGenA0 = (lvl) => !lvl || /^Beginner\s*\(A0\)$|^A0$/i.test(lvl);
+    const sortedWithLevel = (notesData.notesList || [])
+      .filter((n) => n.detectedLevel)
+      .sort((a, b) => {
+        const dDiff = (b.dateNum || 0) - (a.dateNum || 0);
+        if (dDiff !== 0) return dDiff;
+        return (isGenA0(a.detectedLevel) ? 1 : 0) - (isGenA0(b.detectedLevel) ? 1 : 0);
+      });
+    if (sortedWithLevel.length > 0) {
+      notesData.detectedLevel = sortedWithLevel[0].detectedLevel;
+      notesData.isNoLevel = sortedWithLevel[0].isNoLevel;
+      notesData.detectedLevelDate = sortedWithLevel[0].createdOn || "";
+      notesData.detectedLevelDateNum = sortedWithLevel[0].dateNum || 0;
     }
   }
 
@@ -621,12 +731,18 @@
         open: 0,
         debit: 0,
         credit: 0,
+        totalPaidNet: 0,
+        formattedTotalPaid: "0 EGP",
         currency: "EGP",
         isCredit: false,
         isDebt: false,
         isSettled: true,
+        loading: true,
         amount: 0,
         formatted: "0 EGP",
+        payments: [],
+        openItems: [],
+        lineItems: [],
       };
 
       function buildProfile(dDet, dNotes, dRec, dBal, currentBookings = []) {
@@ -639,9 +755,9 @@
           !/no\s*level/i.test(dRec.latestRecLevel)
         );
 
-        let finalLevel = outside || "No level assigned";
-        let detectedFromNote = dNotes.detectedLevel || null;
-        let levelSource = "SAP Header";
+        let finalLevel = hasSpecificOutsideLevel ? outside : "No level assigned";
+        let detectedFromNote = null;
+        let levelSource = hasSpecificOutsideLevel ? "SAP Header" : "Unplaced (No Level in SAP)";
 
         const noteDateNum = dNotes.detectedLevelDateNum || 0;
         const recDateNum = dRec.latestRecDateNum || 0;
@@ -663,13 +779,19 @@
         }
         const hasPrebookedPT = Boolean(prebookedPTBooking);
 
-        // Chronological check: if a dated Note is strictly newer than both RecLevel and the latest Course Booking,
-        // or if a Note on the same/newer date specifies a level override (even a lower level or No Level), follow the newest date!
+        const hasSpecificNoteLevel = Boolean(
+          dNotes.detectedLevel &&
+          !/^Beginner\s*\(A0\)$|^A0$/i.test(dNotes.detectedLevel) &&
+          !dNotes.isNoLevel
+        );
+        // Chronological check: an Advising/OLC Note beats RecLevel when on the same or newer date (noteDateNum >= recDateNum),
+        // and always beats undated/stale SAP Header ("Show student: ..., A0/Qualification")!
+        const noteBeatsRec = !hasSpecificRecLevel || noteDateNum >= recDateNum;
         const noteIsNewest = Boolean(
           dNotes.detectedLevel &&
           noteDateNum > 0 &&
-          noteDateNum >= recDateNum &&
-          noteDateNum > latestBookingDateNum
+          noteBeatsRec &&
+          noteDateNum >= latestBookingDateNum
         );
 
         const studentDob = dDet.dob || row.dob || "";
@@ -694,59 +816,61 @@
             dNotes.isNoLevel ||
             /no\s*level|راسب|ساقط|fail|did not pass/i.test(dNotes.detectedLevel || "") ||
             outsideExplicitlyFailed ||
-            (Array.isArray(dNotes.notesList) && dNotes.notesList.some((n) => /\bno\s*level\b|راسب|ساقط|fail|did not pass/i.test(n.title || n.text || "")))
+            (!hasSpecificNoteLevel && Array.isArray(dNotes.notesList) && dNotes.notesList.some((n) => /\bno\s*level\b|راسب|ساقط|fail|did not pass/i.test(n.title || n.text || "")))
           )
         );
         const isStudentNoLevel = Boolean(
           !isStudentEarlyYears &&
           !hasPrebookedPT && (
-            (noteIsNewest && dNotes.isNoLevel) ||
-            (rawNoLevelInNotes && !hasSpecificOutsideLevel && !hasSpecificRecLevel && latestBookingDateNum === 0)
+            (dNotes.isNoLevel && noteDateNum > 0 && noteDateNum >= recDateNum && noteDateNum > latestBookingDateNum) ||
+            (rawNoLevelInNotes && !hasSpecificNoteLevel && !hasSpecificOutsideLevel && !hasSpecificRecLevel && latestBookingDateNum === 0)
           )
         );
 
         if (isStudentEarlyYears) {
           const acadYrs = (studentAge && studentAge.academicYears) || (studentAge && studentAge.years) || 4;
           const eyLvl = acadYrs >= 5 ? "Early Years 3 (Owls)" : "Early Years 2 (Ducks)";
-          finalLevel = (hasSpecificOutsideLevel && /ducks|owls/i.test(outside)) ? outside : eyLvl;
-          detectedFromNote = null;
-          levelSource = "Age Placement (Direct Enrollment)";
+          finalLevel = (hasSpecificNoteLevel && /ducks|owls|early\s*years/i.test(dNotes.detectedLevel))
+            ? dNotes.detectedLevel
+            : (hasSpecificOutsideLevel && /ducks|owls/i.test(outside))
+              ? outside
+              : eyLvl;
+          detectedFromNote = hasSpecificNoteLevel ? dNotes.detectedLevel : null;
+          levelSource = hasSpecificNoteLevel ? `Advising Note (${dNotes.detectedLevelDate || "Latest"})` : "Age Placement (Direct Enrollment)";
         } else if (hasPrebookedPT) {
           finalLevel = "Pending PT Payment (Unpaid)";
           detectedFromNote = null;
           levelSource = "Placement Test (Awaiting Payment)";
-        } else if (noteIsNewest) {
+        } else if (isStudentNoLevel) {
+          finalLevel = "No Level (Failed PT)";
+          detectedFromNote = "No Level";
+          levelSource = `Notes (${dNotes.detectedLevelDate || "Placement Test Failed"})`;
+        } else if (hasSpecificNoteLevel && noteBeatsRec) {
+          // Specific level in SAP Notes (with same/newer date than RecLevel) takes priority over stale SAP Header!
           finalLevel = dNotes.detectedLevel;
           detectedFromNote = dNotes.detectedLevel;
-          levelSource = `Advising Note (${dNotes.detectedLevelDate || "Latest"})`;
-        } else if (hasSpecificRecLevel && (recDateNum >= noteDateNum || !dNotes.detectedLevel)) {
+          levelSource = `Advising Note (${dNotes.detectedLevelDate || "SAP Notes"})`;
+        } else if (hasSpecificRecLevel) {
           finalLevel = dRec.latestRecLevel;
           levelSource = "Recommended Academic Level";
-        } else if (dNotes.detectedLevel && noteDateNum > recDateNum && latestBookingDateNum === 0) {
+        } else if (hasSpecificNoteLevel && noteIsNewest) {
           finalLevel = dNotes.detectedLevel;
           detectedFromNote = dNotes.detectedLevel;
           levelSource = `Advising Note (${dNotes.detectedLevelDate || "Latest"})`;
         } else if (hasSpecificOutsideLevel) {
           finalLevel = outside;
           levelSource = "SAP Header";
-        } else if (isStudentNoLevel) {
-          finalLevel = "No Level (Failed PT)";
-          detectedFromNote = "No Level";
-          levelSource = "Notes (Placement Test Failed)";
-        } else if (dRec.latestRecLevel) {
-          finalLevel = dRec.latestRecLevel;
-          levelSource = "Recommended Academic Level";
         } else if (isA0) {
-          if (dNotes.detectedLevel) {
+          if (hasSpecificNoteLevel) {
             finalLevel = dNotes.detectedLevel;
             detectedFromNote = dNotes.detectedLevel;
             levelSource = "Advising Notes";
           } else {
-            finalLevel = "Beginner (A0)";
-            detectedFromNote = "A0";
-            levelSource = "SAP Header (Unplaced A0)";
+            finalLevel = "No level assigned";
+            detectedFromNote = null;
+            levelSource = "Unplaced (No Level in SAP)";
           }
-        } else if (dNotes.detectedLevel) {
+        } else if (hasSpecificNoteLevel) {
           finalLevel = dNotes.detectedLevel;
           detectedFromNote = dNotes.detectedLevel;
           levelSource = "Advising Notes";
@@ -771,7 +895,7 @@
           latestRecLevel: dRec.latestRecLevel || null,
           latestRecDate: dRec.latestRecDate || "",
           latestRecDateNum: recDateNum,
-          accountBalance: row.accountBalance || dBal,
+          accountBalance: (dBal && dBal.fetchedFromSap) ? dBal : (row.accountBalance || dBal),
           notesList: dNotes.notesList || [],
           rawNotesList: Array.from(new Set([...(dDet.rawNotesList || []), ...(dNotes.rawNotesList || [])])),
           studentId: dDet.studentId || row.studentNumber || row.studentId,
@@ -792,17 +916,52 @@
       // Milestone 1: Emit initial profile immediately (< 1s) so the user sees student data right away!
       onUpdate && onUpdate({ profile: buildProfile(det, notesData, recLevelData, accountBalance), bookings: [], isPartial: true });
 
+      function findPanelAndStack(tabTitleRegex, rawXmlFallback) {
+        // 1. Exact DOM lookup in vdom so we always pick the true parent PanelStack (ct="PST") even when multiple exist!
+        if (vdom) {
+          const panels = Array.from(vdom.querySelectorAll('[ct="P"][id^="WD"]'));
+          for (const pEl of panels) {
+            const pId = pEl.getAttribute("id");
+            const ls = pEl.getAttribute("lsdata") || "";
+            const titleEl = vdom.querySelector(`[id="${CSS.escape(pId + "-title")}"]`);
+            const combined = `${ls} ${(titleEl && titleEl.textContent) || ""}`;
+            if (tabTitleRegex.test(combined)) {
+              const pstEl = pEl.closest('[ct="PST"][id^="WD"]');
+              if (pstEl) {
+                return { panelStackId: pstEl.getAttribute("id"), panelId: pId };
+              }
+            }
+          }
+          const titleSpans = Array.from(vdom.querySelectorAll('[id$="-title"]'));
+          for (const sp of titleSpans) {
+            if (tabTitleRegex.test(sp.textContent || "")) {
+              const pId = (sp.getAttribute("id") || "").replace(/-title$/i, "");
+              const pstEl = sp.closest('[ct="PST"][id^="WD"]');
+              if (pId && pstEl) {
+                return { panelStackId: pstEl.getAttribute("id"), panelId: pId };
+              }
+            }
+          }
+        }
+        // 2. Regex fallback on decodedXml
+        const dec = SAP.decodeHtmlEntities(rawXmlFallback || "");
+        const pstGeneral = dec.match(/id="([A-Za-z0-9_]+)"[^>]*ct="PST"/i) || dec.match(/ct="PST"[^>]*id="([A-Za-z0-9_]+)"/i);
+        const panelStackId = pstGeneral ? pstGeneral[1] : null;
+        return { panelStackId, panelId: null };
+      }
+
       // 1. Auto-load Notes & Advising tab
       onStep && onStep("Loading student notes & advising…");
       let latestScreenXml = d.body;
       try {
         const decodedXml = SAP.decodeHtmlEntities(latestScreenXml);
-        const pstGeneral = decodedXml.match(/id="([A-Za-z0-9_]+)"[^>]*ct="PST"/i);
-        const panelStackId = pstGeneral ? pstGeneral[1] : null;
-
-        const pNotesMatch = decodedXml.match(/id="([A-Za-z0-9_]+)"[^>]*ct="P"[^>]*lsdata='\{[^']*?"8":"Notes"/i);
+        const domNotesIds = findPanelAndStack(/(?:"8"\s*:\s*"Notes|\bNotes\b)/i, latestScreenXml);
+        const pNotesMatch =
+          decodedXml.match(/id="([A-Za-z0-9_]+)"[^>]*ct="P"[^>]*lsdata='\{[^']*?"8":"Notes/i) ||
+          decodedXml.match(/ct="P"[^>]*lsdata='\{[^']*?"8":"Notes[^']*'[^>]*id="([A-Za-z0-9_]+)"/i);
         const titleNotesMatch = decodedXml.match(/id="([A-Za-z0-9_]+)-title"[^>]*>[^<]*Notes/i);
-        const notesPanelId = pNotesMatch ? pNotesMatch[1] : (titleNotesMatch ? titleNotesMatch[1] : null);
+        const notesPanelId = domNotesIds.panelId || (pNotesMatch ? pNotesMatch[1] : (titleNotesMatch ? titleNotesMatch[1] : null));
+        const panelStackId = domNotesIds.panelStackId;
 
         if (panelStackId && notesPanelId) {
           const nRes = await proxy({
@@ -815,10 +974,14 @@
             notesData = SAP.parseNotesScreen(vdom, nRes.body);
             latestScreenXml = nRes.body;
 
-            const outsideLvl = (det.outsideLevel || det.levelFromHeader || row.level || "").trim();
-            const outsideIsSpecific = Boolean(outsideLvl && !/^a0(\s|$)/i.test(outsideLvl) && !/no level/i.test(outsideLvl));
-            if (!outsideIsSpecific && !notesData.detectedLevel) {
-              onStep && onStep("Opening notes to read level…");
+            const ctlCheck = SAP.findNoteControls(nRes.body, vdom);
+            const hasUnreadNoteBody =
+              ctlCheck.rows.length > 0 &&
+              (notesData.notesList.length === 0 ||
+                notesData.notesList.some((n) => !n.text || n.text === n.title));
+            const hasGenericA0Only = !notesData.detectedLevel || /\(A0\)|^A0$/i.test(notesData.detectedLevel);
+            if (hasUnreadNoteBody || (hasGenericA0Only && ctlCheck.rows.length > 0)) {
+              onStep && onStep("Opening notes to read level & note content…");
               await readNoteBodies(sess, nRes.body, notesData);
             }
             // Milestone 2: Emit updated profile with Notes
@@ -829,17 +992,26 @@
         console.warn("Could not load notes tab from SAP:", e);
       }
 
-      // 2. Auto-load Recommended Academic Level tab
-      {
+      // 2. Auto-load Recommended Academic Level tab (skip for Early Years <=5y where age placement applies directly)
+      const earlyCheckDob = det.dob || row.dob || "";
+      const earlyCheckKb = global.BCKnowledgeBase || global.bcKnowledgeBase;
+      const earlyCheckAge = earlyCheckDob && earlyCheckKb ? earlyCheckKb.calculateDetailedAge(earlyCheckDob) : null;
+      const skipRecTabForEarlyYears = Boolean(
+        earlyCheckAge &&
+        (earlyCheckAge.stageCategory === "YL" || earlyCheckAge.isEarlyYears) &&
+        (earlyCheckAge.academicYears <= 5 || earlyCheckAge.years <= 5)
+      );
+      if (!skipRecTabForEarlyYears) {
         onStep && onStep("Checking recommended academic level…");
         try {
           const decodedXml = SAP.decodeHtmlEntities(latestScreenXml || d.body);
-          const pstMatch = decodedXml.match(/id="([A-Za-z0-9_]+)"[^>]*ct="PST"/i);
-          const panelStackId = pstMatch ? pstMatch[1] : null;
-
-          const pRecMatch = decodedXml.match(/id="([A-Za-z0-9_]+)"[^>]*ct="P"[^>]*lsdata='\{[^']*?"8":"Recommended(?:&#x20;|\s+)academic(?:&#x20;|\s+)level"/i);
+          const domRecIds = findPanelAndStack(/Recommended(?:\s+|&#x20;)academic(?:\s+|&#x20;)level/i, latestScreenXml || d.body);
+          const pRecMatch =
+            decodedXml.match(/id="([A-Za-z0-9_]+)"[^>]*ct="P"[^>]*lsdata='\{[^']*?"8":"Recommended(?:&#x20;|\s+)academic(?:&#x20;|\s+)level"/i) ||
+            decodedXml.match(/ct="P"[^>]*lsdata='\{[^']*?"8":"Recommended(?:&#x20;|\s+)academic(?:&#x20;|\s+)level"[^']*'[^>]*id="([A-Za-z0-9_]+)"/i);
           const titleRecMatch = decodedXml.match(/id="([A-Za-z0-9_]+)-title"[^>]*>[^<]*Recommended(?:\s+|&#x20;)academic(?:\s+|&#x20;)level/i);
-          const recLevelPanelId = pRecMatch ? pRecMatch[1] : (titleRecMatch ? titleRecMatch[1] : null);
+          const recLevelPanelId = domRecIds.panelId || (pRecMatch ? pRecMatch[1] : (titleRecMatch ? titleRecMatch[1] : null));
+          const panelStackId = domRecIds.panelStackId;
 
           if (panelStackId && recLevelPanelId) {
             const rRes = await proxy({
@@ -863,10 +1035,13 @@
       try {
         const fetchedBalance = await fpl9Promise;
         if (fetchedBalance) {
-          accountBalance = fetchedBalance;
-          onUpdate && onUpdate({ profile: buildProfile(det, notesData, recLevelData, accountBalance), bookings: [], isPartial: true });
+          accountBalance = { ...fetchedBalance, loading: false };
+        } else {
+          accountBalance = { ...accountBalance, loading: false };
         }
+        onUpdate && onUpdate({ profile: buildProfile(det, notesData, recLevelData, accountBalance), bookings: [], isPartial: true });
       } catch (e) {
+        accountBalance = { ...accountBalance, loading: false };
         console.warn("Could not parse account balance:", e);
       }
 
@@ -988,9 +1163,15 @@
     testAndSave,
     search,
     openStudent,
+    fetchStudentAccountBalance,
     reset: () => {
       session = null;
+      fpl9Cache.clear();
       if (global.SapService._resetRegSession) global.SapService._resetRegSession();
+    },
+    invalidateBalanceCache: (studentId) => {
+      if (studentId) fpl9Cache.delete(String(studentId).padStart(10, "0"));
+      else fpl9Cache.clear();
     },
     isConnected: () => !!session,
     isExtensionBridgeActive: () => extensionBridgeAvailable,
