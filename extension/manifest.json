@@ -6,7 +6,8 @@
   "permissions": [
     "cookies",
     "alarms",
-    "storage"
+    "storage",
+    "declarativeNetRequest"
   ],
   "host_permissions": [
     "*://*.britishcouncil.org/*",
