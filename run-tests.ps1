@@ -1,7 +1,7 @@
 param(
     [int]$Port = 8787,
     [switch]$SkipLiveSap,
-    [string[]]$LiveStudentIds = @("0061330599", "0061767519", "0061766514", "0061754255", "0061761149", "0061766551")
+    [string[]]$LiveStudentIds = @("0061330599", "0061767519", "0061766514", "0061754255", "0061761149", "0061766551", "0061773693")
 )
 
 $ErrorActionPreference = "Stop"
@@ -199,12 +199,21 @@ $sapServiceTxt = Get-Content (Join-Path $PSScriptRoot "sap-service.js") -Raw
 $bcKbTxt = Get-Content (Join-Path $PSScriptRoot "bc-kb.js") -Raw
 $appTxt = Get-Content (Join-Path $PSScriptRoot "app.js") -Raw
 $bookingModalTxt = Get-Content (Join-Path $PSScriptRoot "booking-modal.js") -Raw
+$sapRegClientTxt = Get-Content (Join-Path $PSScriptRoot "sap-reg-client.js") -Raw
+$appScreensTxt = Get-Content (Join-Path $PSScriptRoot "app-screens.js") -Raw
 
 Report-Check "Integrity" "sap-client.js exports FPL9 payment receipt parser" ($sapClientTxt -match 'totalPaidNet' -and $sapClientTxt -match 'mapPaymentDocType')
 Report-Check "Integrity" "sap-service.js uses tall 9800px FPL9 viewport & WebGUI session cleanup" ($sapServiceTxt -match '~webguiUserAreaHeight=9800' -and $sapServiceTxt -match '~WEBGUI_EXIT=X')
 Report-Check "Integrity" "bc-kb.js blocks unplaced A0 header from inventing Beg A" ($bcKbTxt -match 'hasCompletedPTWithoutLevel' -and $bcKbTxt -notmatch 'hasAnyBegBooking \|\| /\^A0')
 Report-Check "Integrity" "app.js renders interactive AccountBalanceCard on Balance hover" ($appTxt -match 'function AccountBalanceCard' -and $appTxt -match 'openBalHover')
 Report-Check "Integrity" "booking-modal.js supports drag, 8-way resize, minimize & maximize" ($bookingModalTxt -match 'startHeaderDrag' -and $bookingModalTxt -match 'startResize' -and $bookingModalTxt -match 'toggleMinimize' -and $bookingModalTxt -match 'toggleMaximize')
+Report-Check "Integrity" "sap-reg-client.js enforces strict 24h-batch & post-attendance Rebook filter" ($sapRegClientTxt -match 'recordAgentReservationBatch' -and $sapRegClientTxt -match 'highestAttendedOrBookedTermSeq' -and $sapRegClientTxt -match 'MAX_REBOOK_AGE_DAYS')
+Report-Check "Integrity" "BookingHistory & DetailsModal restrict Rebook strictly to rebookableKeys" ($appTxt -match 'rebookKeys\.has\(rowRebookKey\)' -and $appScreensTxt -match 'onRebook && canRebook')
+Report-Check "Integrity" "sap-client.js preserves full >12KB last row in parseBookingHistoryScreen" ($sapClientTxt -match 'tbodyEnd = decodedXml\.indexOf\("</tbody>"' -and $sapClientTxt -match 'reStrict')
+Report-Check "Integrity" "sap-reg-client.js strips pseudoHidden screen-reader spans & fixes WebAssistant table ID" ($sapRegClientTxt -match 'pseudoHidden' -and $sapRegClientTxt -match 'Date in Format YYYYMMDD' -and $sapRegClientTxt -match 'headerLevel')
+Report-Check "Integrity" "app-screens.js cross-references FPL9 receipts & shows clear 4-card booking details" ($appScreensTxt -match 'fpl9Match' -and $appScreensTxt -match 'describeActor' -and $appScreensTxt -match 'Online Self-Booking')
+Report-Check "Integrity" "app-screens.js properly imports isConsultation from UIKit & calls zero hooks after early return" ($appScreensTxt -match 'const \{[^}]*\bisConsultation\b[^}]*\} = global\.UIKit' -and $appScreensTxt -notmatch 'siblingBookings = useMemo')
+Report-Check "Integrity" "sap-reg-service.js serializes fetchRegistrationRowDetails with withRegLock & local detailSession" ((Get-Content (Join-Path $PSScriptRoot "sap-reg-service.js") -Raw) -match 'function withRegLock' -and (Get-Content (Join-Path $PSScriptRoot "sap-reg-service.js") -Raw) -match 'detailSession\.cookie = cookie' -and (Get-Content (Join-Path $PSScriptRoot "sap-reg-service.js") -Raw) -notmatch 'regSession\.cookie = cookie')
 
 # -------------------------------------------------------------------------
 # 2. Core FPL9 Number & Accounting Unit Checks

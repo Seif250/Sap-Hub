@@ -451,8 +451,16 @@
         if (endIdM && !registrationsTabPanelId) {
           registrationsTabPanelId = stepHexId(endIdM[1], 1);
         }
+        if (/lsPanelStack--panel-selected/i.test(tag)) {
+          activePanelId = activePanelId || idM[1];
+          activePanelTitle = activePanelTitle || "Header data";
+        }
       } else if (/"(?:8|10)"\s*:\s*"Registrations"/i.test(tag) || /Registrations/i.test(tag)) {
         registrationsTabPanelId = idM[1];
+        if (/lsPanelStack--panel-selected/i.test(tag)) {
+          activePanelId = activePanelId || idM[1];
+          activePanelTitle = activePanelTitle || "Registrations";
+        }
       }
     }
     if (!registrationsTabPanelId && activePanelTitle === "Registrations" && activePanelId) {
@@ -502,28 +510,43 @@
     }
 
     // Registrations table ID & row count (ID_00010018:LIST_VIEW — exclude Course fee & Services ID_00010020)
+    // Note: decodeHtmlEntities unescapes &quot; inside data-hint="{"WebAssistant":...}", so match within <table ...> without stopping on inner ".
     let regListTableId = null;
     const regTableM =
-      dec.match(/id="(WD[0-9A-F]+)"[^>]*data-hint="[^"]*ID_00010018:LIST_VIEW\.DYNAMIC_TABLE/i) ||
-      dec.match(/data-hint="[^"]*ID_00010018:LIST_VIEW\.DYNAMIC_TABLE[^"]*id="(WD[0-9A-F]+)"/i) ||
-      dec.match(/id="(WD[0-9A-F]+)"[^>]*data-hint="[^"]*(?:ID_[0-9A-F]+:)?LIST_VIEW\.DYNAMIC_TABLE/i) ||
-      dec.match(/data-hint="[^"]*(?:ID_[0-9A-F]+:)?LIST_VIEW\.DYNAMIC_TABLE[^"]*id="(WD[0-9A-F]+)"/i) ||
-      dec.match(/<(?:table|div)\b[^>]*\bid="(WD[0-9A-F]+)"[^>]*\bct="STCS"[^>]*lsdata='\{[^']*?["']0["']\s*:\s*["']LIST_VIEW[^']*?'[^>]*>[\s\S]{0,1200}?(?:SM_SHORT_FPM_CE|EVENT_FPM_CE|Course\/Consultation)/i);
+      dec.match(/<table\b[^>]*\bid="(WD[0-9A-F]+)"[^>]*ID_00010018:LIST_VIEW\.DYNAMIC_TABLE[^>]*>/i) ||
+      dec.match(/<table\b[^>]*ID_00010018:LIST_VIEW\.DYNAMIC_TABLE[^>]*\bid="(WD[0-9A-F]+)"[^>]*>/i);
     if (regTableM) {
       regListTableId = regTableM[1];
     } else {
-      const partialTblRe = /<control-update\b[^>]*\bid="(WD[0-9A-F]+)"[^>]*updateMethod="PARTIAL"[^>]*><content><!\[CDATA\[<table\b[^>]*\b(?:iVisibleContentRowCount|iContentRowCount)[^>]*>([\s\S]{0,2000})/gi;
-      let pmTbl;
-      while ((pmTbl = partialTblRe.exec(dec)) !== null) {
-        if (/SM_SHORT_FPM_CE|EVENT_FPM_CE|SMSTATUS_FPM_CE|ID_00010018/i.test(pmTbl[2]) && !/SERVICE_FPM_CE|ID_00010020/i.test(pmTbl[2])) {
-          regListTableId = pmTbl[1];
+      const genericTblRe = /<table\b[^>]*\b(?:ID_[0-9A-F]+:)?LIST_VIEW\.DYNAMIC_TABLE[^>]*>/gi;
+      let gtM;
+      while ((gtM = genericTblRe.exec(dec)) !== null) {
+        if (/ID_00010020|V_LIST/i.test(gtM[0])) continue;
+        const idM = gtM[0].match(/\bid="(WD[0-9A-F]+)"/i);
+        if (idM) {
+          regListTableId = idM[1];
           break;
         }
       }
     }
+    if (!regListTableId) {
+      const stcsM = dec.match(/<(?:table|div)\b[^>]*\bid="(WD[0-9A-F]+)"[^>]*\bct="STCS"[^>]*lsdata='\{[^']*?["']0["']\s*:\s*["']LIST_VIEW[^']*?'[^>]*>[\s\S]{0,1200}?(?:SM_SHORT_FPM_CE|EVENT_FPM_CE|Course\/Consultation)/i);
+      if (stcsM) {
+        regListTableId = stcsM[1];
+      } else {
+        const partialTblRe = /<control-update\b[^>]*\bid="(WD[0-9A-F]+)"[^>]*updateMethod="PARTIAL"[^>]*><content><!\[CDATA\[<table\b[^>]*\b(?:iVisibleContentRowCount|iContentRowCount)[^>]*>([\s\S]{0,2000})/gi;
+        let pmTbl;
+        while ((pmTbl = partialTblRe.exec(dec)) !== null) {
+          if (/SM_SHORT_FPM_CE|EVENT_FPM_CE|SMSTATUS_FPM_CE|ID_00010018/i.test(pmTbl[2]) && !/SERVICE_FPM_CE|ID_00010020/i.test(pmTbl[2])) {
+            regListTableId = pmTbl[1];
+            break;
+          }
+        }
+      }
+    }
     const serviceTblM =
-      dec.match(/id="(WD[0-9A-F]+)"[^>]*data-hint="[^"]*ID_00010020:LIST_VIEW\.DYNAMIC_TABLE/i) ||
-      dec.match(/data-hint="[^"]*ID_00010020:LIST_VIEW\.DYNAMIC_TABLE[^"]*id="(WD[0-9A-F]+)"/i);
+      dec.match(/<table\b[^>]*\bid="(WD[0-9A-F]+)"[^>]*ID_00010020:LIST_VIEW\.DYNAMIC_TABLE[^>]*>/i) ||
+      dec.match(/<table\b[^>]*ID_00010020:LIST_VIEW\.DYNAMIC_TABLE[^>]*\bid="(WD[0-9A-F]+)"[^>]*>/i);
     const serviceListTableId = serviceTblM ? serviceTblM[1] : null;
     const hasSpacerFragment = /bIsSpacerFragment="true"/i.test(dec);
     const tableCrcM =
@@ -531,8 +554,8 @@
         dec.match(new RegExp(`id="${regListTableId}"[^>]*crc="(\\d+)"`, "i")) ||
         dec.match(new RegExp(`<control-update\\b[^>]*\\bid="${regListTableId}"[^>]*>[\\s\\S]{0,400}?\\biContentRowCount="(\\d+)"`, "i"))
       ) : null) ||
-      dec.match(/data-hint="[^"]*ID_00010018:LIST_VIEW\.DYNAMIC_TABLE"[^>]*crc="(\d+)"/i) ||
-      dec.match(/data-hint="[^"]*(?:ID_[0-9A-F]+:)?LIST_VIEW\.DYNAMIC_TABLE"[^>]*crc="(\d+)"/i) ||
+      dec.match(/<table\b[^>]*ID_00010018:LIST_VIEW\.DYNAMIC_TABLE[^>]*crc="(\d+)"/i) ||
+      dec.match(/<table\b[^>]*crc="(\d+)"[^>]*ID_00010018:LIST_VIEW\.DYNAMIC_TABLE[^>]*>/i) ||
       dec.match(/<table\b[^>]*\biContentRowCount="(\d+)"/i) ||
       dec.match(/<table\b[^>]*\biVisibleContentRowCount="(\d+)"/i);
     const regRowCount = tableCrcM ? parseInt(tableCrcM[1], 10) : 0;
@@ -1119,13 +1142,155 @@
     });
   }
 
-  function findRecentCancelledBookings(bookings = []) {
-    if (!Array.isArray(bookings) || bookings.length === 0) {
-      return { allCancelled: [], latestBatch: [], latestDate: null, count: 0 };
+  const AGENT_RESERVATIONS_STORAGE_KEY = "sap_hub_my_reservations";
+  const MAX_REBOOK_AGE_DAYS = 21;
+
+  function normClassKeyForRebook(s) {
+    return String(s || "")
+      .replace(/(\d{1,2}):(\d{2})\s*(am|pm)/gi, (_, h, m, mer) => {
+        let hr = parseInt(h, 10);
+        if (/pm/i.test(mer) && hr < 12) hr += 12;
+        if (/am/i.test(mer) && hr === 12) hr = 0;
+        return `${String(hr).padStart(2, "0")}:${m}`;
+      })
+      .replace(/\.{2,}$|…$/, "")
+      .replace(/[\s\-_/–—\(\):]+/g, "")
+      .toLowerCase();
+  }
+
+  function getBookingRebookKey(b) {
+    if (!b) return "";
+    return `${normClassKeyForRebook(b.className || b.courseDescription || b.courseCode)}|${extractBookingTermKey(b)}|${String(b.bookingDate || "").trim()}|${String(b.bookingTime || "").trim()}`;
+  }
+
+  function recordAgentReservationBatch(studentId, bookedItems, nowTs = Date.now()) {
+    const cleanId = String(studentId || "").replace(/\D/g, "").padStart(10, "0");
+    if (!cleanId || cleanId === "0000000000") return;
+    const list = (Array.isArray(bookedItems) ? bookedItems : [bookedItems]).filter(Boolean);
+    if (list.length === 0) return;
+
+    try {
+      const raw = typeof localStorage !== "undefined" ? localStorage.getItem(AGENT_RESERVATIONS_STORAGE_KEY) : null;
+      const store = raw ? JSON.parse(raw) : {};
+      const cutoff = nowTs - 35 * 24 * 60 * 60 * 1000;
+      Object.keys(store).forEach((k) => {
+        if (!store[k] || !store[k].bookedAtMs || store[k].bookedAtMs < cutoff) {
+          delete store[k];
+        }
+      });
+
+      const d = new Date(nowTs);
+      const bookedDateNum = d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
+      store[cleanId] = {
+        studentId: cleanId,
+        bookedAtMs: nowTs,
+        bookedDateNum,
+        classes: list.map((c) => ({
+          className: c.className || c.courseDescription || "",
+          normName: normClassKeyForRebook(c.className || c.courseDescription || ""),
+          termKey: extractBookingTermKey(c),
+          courseCode: c._courseCode || c.courseCode || "",
+          startDate: c.startDate || c.start || "",
+          endDate: c.endDate || c.end || "",
+        })),
+      };
+
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(AGENT_RESERVATIONS_STORAGE_KEY, JSON.stringify(store));
+      }
+    } catch (_) {}
+  }
+
+  function getAgentReservationBatch(studentId) {
+    const cleanId = String(studentId || "").replace(/\D/g, "").padStart(10, "0");
+    if (!cleanId || cleanId === "0000000000") return null;
+    try {
+      if (typeof localStorage === "undefined") return null;
+      const raw = localStorage.getItem(AGENT_RESERVATIONS_STORAGE_KEY);
+      if (!raw) return null;
+      const store = JSON.parse(raw);
+      return store && store[cleanId] ? store[cleanId] : null;
+    } catch (_) {
+      return null;
     }
+  }
+
+  function parseFlexDateObj(dStr) {
+    if (!dStr) return null;
+    const str = String(dStr).trim();
+    const mDmy = str.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})/);
+    if (mDmy) {
+      const dt = new Date(parseInt(mDmy[3], 10), parseInt(mDmy[2], 10) - 1, parseInt(mDmy[1], 10));
+      return isNaN(dt.getTime()) ? null : dt;
+    }
+    const mIso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (mIso) {
+      const dt = new Date(parseInt(mIso[1], 10), parseInt(mIso[2], 10) - 1, parseInt(mIso[3], 10));
+      return isNaN(dt.getTime()) ? null : dt;
+    }
+    const ms = Date.parse(str);
+    return isNaN(ms) ? null : new Date(ms);
+  }
+
+  function toDateNumFromObj(dt) {
+    if (!dt || isNaN(dt.getTime())) return 0;
+    return dt.getFullYear() * 10000 + (dt.getMonth() + 1) * 100 + dt.getDate();
+  }
+
+  function parseBookingTimeMinutes(tStr) {
+    if (!tStr) return -1;
+    const m = String(tStr).trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?/);
+    if (!m) return -1;
+    return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+  }
+
+  function extractBookingStartEndDates(b) {
+    const sessDates = String((b && b.session) || "").match(/(\d{2}\.\d{2}\.\d{4})\s+(\d{2}\.\d{2}\.\d{4})/);
+    const startRaw = (b && (b.actualStartDate || b.start || b.startDate)) || (sessDates ? sessDates[1] : "");
+    const endRaw = (b && (b.actualEndDate || b.end || b.endDate)) || (sessDates ? sessDates[2] : "");
+    const startObj = parseFlexDateObj(startRaw);
+    const endObj = parseFlexDateObj(endRaw);
+    return {
+      startNum: toDateNumFromObj(startObj),
+      endNum: toDateNumFromObj(endObj),
+      startObj,
+      endObj,
+    };
+  }
+
+  function extractBegRank(b) {
+    const txt = `${(b && b.className) || ""} ${(b && b.courseDescription) || ""} ${(b && b.courseCode) || ""}`;
+    const m = txt.match(/\bBeg(?:inner)?\s*([A-E])\b/i);
+    if (m) return m[1].toUpperCase().charCodeAt(0) - 64; // A=1..E=5
+    if (/\bBCE\b|British\s+Council\s+English/i.test(txt)) return 10;
+    return 0;
+  }
+
+  /**
+   * Finds ONLY the latest valid 24h auto-cancelled reservation batch eligible for Re-book:
+   * 1. Never returns old cancelled bookings if the student attended / completed / booked ANY course on or after them.
+   * 2. Never returns past/expired classes (endDate < today) or stale historical cancellations (> 21 days old).
+   * 3. Never returns anything if the student already has active Prebooked reservations awaiting payment.
+   * 4. Returns ONLY the single latest reservation batch (e.g. the exact 2 or 3 terms booked together by the advisor),
+   *    prioritizing exact SAP HUB reservation tracking (`localStorage`) when available!
+   */
+  function findRecentCancelledBookings(bookings = [], studentId = "", nowRef = null) {
+    const empty = {
+      allCancelled: [],
+      latestBatch: [],
+      rebookableKeys: new Set(),
+      latestDate: null,
+      matchedAgentRecord: false,
+      count: 0,
+    };
+    if (!Array.isArray(bookings) || bookings.length === 0) return empty;
+
+    const now = nowRef instanceof Date ? nowRef : new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const todayNum = toDateNumFromObj(todayStart);
 
     const isConsultation = (b) =>
-      /ylcon|adcon|consultation|placement|assessment/i.test(
+      /ylcon|adcon|consultation|placement|\bpt\b|assessment/i.test(
         `${b.courseCode || ""} ${b.courseDescription || ""} ${b.className || ""}`
       );
 
@@ -1133,52 +1298,211 @@
       /(?:booking\s*)?cancel/i.test(String(b.status || "")) ||
       /(?:booking\s*)?cancel/i.test(String(b.bookingStatus || ""));
 
+    // If student already has an active Prebooked course waiting for payment, don't suggest rebooking cancelled rows
     const hasAnyPrebooked = bookings.some((b) => !isConsultation(b) && isPrebookedBooking(b));
-    if (hasAnyPrebooked) {
-      return { allCancelled: [], latestBatch: [], latestDate: null, count: 0 };
-    }
+    if (hasAnyPrebooked) return empty;
 
-    const cancelled = bookings.filter((b) => isCancelled(b) && !isConsultation(b) && !isTermAlreadyBooked(b, bookings));
-    if (cancelled.length === 0) {
-      return { allCancelled: [], latestBatch: [], latestDate: null, count: 0 };
-    }
-
-    const parseDateNum = (dStr) => {
-      if (!dStr) return 0;
-      const str = String(dStr).trim();
-      const mDot = str.match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
-      if (mDot) return parseInt(mDot[3], 10) * 10000 + parseInt(mDot[2], 10) * 100 + parseInt(mDot[1], 10);
-      const mIso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
-      if (mIso) return parseInt(mIso[1], 10) * 10000 + parseInt(mIso[2], 10) * 100 + parseInt(mIso[3], 10);
-      const dt = Date.parse(str);
-      if (!isNaN(dt)) {
-        const d = new Date(dt);
-        return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate();
-      }
-      return 0;
+    // Collect all attended / completed / confirmed active courses to block any older cancelled booking before them!
+    const extractTermSeq = (b) => {
+      const txt = `${(b && b.className) || ""} ${(b && b.courseDescription) || ""} ${(b && b.session) || ""}`;
+      const tm = txt.match(/\b(?:Term\s*|T)(\d{1,2})\b/i);
+      if (!tm) return 0;
+      const ym = txt.match(/\b(20\d{2})\b/);
+      const yr = ym ? parseInt(ym[1], 10) : new Date().getFullYear();
+      return yr * 100 + parseInt(tm[1], 10);
     };
 
-    const sorted = [...cancelled].sort((a, b) => {
-      const da = parseDateNum(a.bookingDate);
-      const db = parseDateNum(b.bookingDate);
-      return db - da;
+    let latestAttendedOrBookedDateNum = 0;
+    let latestAttendedOrBookedMins = -1;
+    let latestAttendedCourseEndNum = 0;
+    let highestAttendedOrBookedTermSeq = 0;
+    let highestCompletedOrActiveBegRank = 0;
+
+    bookings.forEach((b) => {
+      if (!b || isConsultation(b) || isCancelled(b)) return;
+      if (!isActiveBooking(b)) return;
+
+      const bDateObj = parseFlexDateObj(b.bookingDate);
+      const bDateNum = toDateNumFromObj(bDateObj);
+      const bMins = parseBookingTimeMinutes(b.bookingTime);
+      if (bDateNum > latestAttendedOrBookedDateNum) {
+        latestAttendedOrBookedDateNum = bDateNum;
+        latestAttendedOrBookedMins = bMins;
+      } else if (bDateNum > 0 && bDateNum === latestAttendedOrBookedDateNum && bMins > latestAttendedOrBookedMins) {
+        latestAttendedOrBookedMins = bMins;
+      }
+
+      const { endNum } = extractBookingStartEndDates(b);
+      if (isBookedBooking(b)) {
+        if (endNum > latestAttendedCourseEndNum) latestAttendedCourseEndNum = endNum;
+        const tSeq = extractTermSeq(b);
+        if (tSeq > highestAttendedOrBookedTermSeq) highestAttendedOrBookedTermSeq = tSeq;
+        const rk = extractBegRank(b);
+        if (rk > 0 && rk <= 5 && rk > highestCompletedOrActiveBegRank) {
+          highestCompletedOrActiveBegRank = rk;
+        }
+      }
     });
 
-    const latest = sorted[0];
-    const latestDate = latest.bookingDate || "";
-    const latestDateNum = parseDateNum(latestDate);
+    // Step 1: Filter cancelled courses strictly to non-obsolete, non-superseded, recent reservations
+    const rawCandidates = bookings.filter((b) => {
+      if (!b || !isCancelled(b) || isConsultation(b)) return false;
+      // Exclude explicit waiting list cancellations if marked
+      if (/wait\s*list/i.test(String(b.bookingType || ""))) return false;
+      // Exclude if same term/class is already actively booked
+      if (isTermAlreadyBooked(b, bookings)) return false;
 
-    const latestBatch = sorted.filter((b) => {
-      if (!latestDateNum) return true;
-      const bNum = parseDateNum(b.bookingDate);
-      return Math.abs(latestDateNum - bNum) <= 2;
+      const { startNum, endNum } = extractBookingStartEndDates(b);
+      // Class cannot already be finished in the past!
+      if (endNum > 0 && endNum < todayNum) return false;
+      if (endNum === 0 && startNum > 0 && startNum < todayNum - 30) return false;
+
+      // If student already attended/booked a newer academic period or higher term/level -> obsolete!
+      if (endNum > 0 && latestAttendedCourseEndNum > 0 && endNum < latestAttendedCourseEndNum) return false;
+      const candTermSeq = extractTermSeq(b);
+      if (candTermSeq > 0 && highestAttendedOrBookedTermSeq > 0 && candTermSeq <= highestAttendedOrBookedTermSeq) return false;
+
+      // If student already passed/booked this Beginner sub-level (or higher) -> obsolete!
+      const cRank = extractBegRank(b);
+      if (cRank > 0 && cRank <= 5 && highestCompletedOrActiveBegRank >= cRank) return false;
+
+      const cDateObj = parseFlexDateObj(b.bookingDate);
+      const cDateNum = toDateNumFromObj(cDateObj);
+      const cMins = parseBookingTimeMinutes(b.bookingTime);
+
+      if (cDateObj && cDateNum > 0) {
+        // Must be booked within MAX_REBOOK_AGE_DAYS (21 days) — not an old cancellation from months ago!
+        const ageDays = Math.floor((todayStart.getTime() - cDateObj.getTime()) / (1000 * 60 * 60 * 24));
+        if (ageDays > MAX_REBOOK_AGE_DAYS) return false;
+
+        // Must NOT be older than an attended / active course booking!
+        if (latestAttendedOrBookedDateNum > 0) {
+          if (cDateNum < latestAttendedOrBookedDateNum) return false;
+          if (
+            cDateNum === latestAttendedOrBookedDateNum &&
+            latestAttendedOrBookedMins >= 0 &&
+            cMins >= 0 &&
+            cMins + 2 < latestAttendedOrBookedMins
+          ) {
+            return false;
+          }
+        }
+      }
+
+      return true;
     });
 
+    if (rawCandidates.length === 0) return empty;
+
+    // Step 2: Check if SAP HUB recorded the exact reservation batch booked by this advisor for this student!
+    const agentRecord = studentId ? getAgentReservationBatch(studentId) : null;
+    if (agentRecord && Array.isArray(agentRecord.classes) && agentRecord.classes.length > 0) {
+      const recAgeDays = (now.getTime() - (agentRecord.bookedAtMs || 0)) / (1000 * 60 * 60 * 24);
+      const notSupersededByNewerActive =
+        latestAttendedOrBookedDateNum === 0 || (agentRecord.bookedDateNum || 0) >= latestAttendedOrBookedDateNum;
+
+      if (recAgeDays <= MAX_REBOOK_AGE_DAYS && notSupersededByNewerActive) {
+        const matchedRows = [];
+        const usedIndices = new Set();
+
+        agentRecord.classes.forEach((savedCls) => {
+          const hitIdx = rawCandidates.findIndex((cand, idx) => {
+            if (usedIndices.has(idx)) return false;
+            const candNorm = normClassKeyForRebook(cand.className || cand.courseDescription || "");
+            const candTerm = extractBookingTermKey(cand);
+            const nameMatch =
+              candNorm &&
+              savedCls.normName &&
+              (candNorm === savedCls.normName || candNorm.startsWith(savedCls.normName) || savedCls.normName.startsWith(candNorm));
+            if (nameMatch) return true;
+            return Boolean(candTerm && savedCls.termKey && candTerm === savedCls.termKey && candNorm && savedCls.normName && candNorm.slice(0, 8) === savedCls.normName.slice(0, 8));
+          });
+          if (hitIdx >= 0) {
+            usedIndices.add(hitIdx);
+            matchedRows.push(rawCandidates[hitIdx]);
+          }
+        });
+
+        if (matchedRows.length > 0) {
+          const keys = new Set(matchedRows.map(getBookingRebookKey));
+          const latestDate = matchedRows.find((r) => r.bookingDate)?.bookingDate || "";
+          return {
+            allCancelled: matchedRows,
+            latestBatch: matchedRows,
+            rebookableKeys: keys,
+            latestDate,
+            matchedAgentRecord: true,
+            count: matchedRows.length,
+          };
+        }
+      }
+    }
+
+    // Step 3: Smart SAP Booking History Batch Detection (exact latest booking session ONLY!)
+    // Require at least one dated recent reservation row so ancient undated migrated rows never trigger false rebooks
+    const datedCandidates = rawCandidates.filter((b) => toDateNumFromObj(parseFlexDateObj(b.bookingDate)) > 0);
+    if (datedCandidates.length === 0) return empty;
+
+    datedCandidates.sort((a, b) => {
+      const da = toDateNumFromObj(parseFlexDateObj(a.bookingDate));
+      const db = toDateNumFromObj(parseFlexDateObj(b.bookingDate));
+      if (db !== da) return db - da;
+      return parseBookingTimeMinutes(b.bookingTime) - parseBookingTimeMinutes(a.bookingTime);
+    });
+
+    const newest = datedCandidates[0];
+    const newestDateNum = toDateNumFromObj(parseFlexDateObj(newest.bookingDate));
+    const newestMins = parseBookingTimeMinutes(newest.bookingTime);
+
+    // Keep ONLY rows booked on the EXACT same latest date, within 20 minutes of the newest bookingTime!
+    let batch = datedCandidates.filter((b) => {
+      const bDateNum = toDateNumFromObj(parseFlexDateObj(b.bookingDate));
+      if (bDateNum !== newestDateNum) return false;
+      const bMins = parseBookingTimeMinutes(b.bookingTime);
+      if (newestMins >= 0 && bMins >= 0) {
+        return Math.abs(newestMins - bMins) <= 20;
+      }
+      return true;
+    });
+
+    // Also include undated sibling rows ONLY if they belong to the exact same course+centre multi-row SAP registration
+    const undatedSiblings = rawCandidates.filter((b) => {
+      if (toDateNumFromObj(parseFlexDateObj(b.bookingDate)) > 0) return false;
+      return batch.some(
+        (ref) =>
+          ref.courseCode &&
+          b.courseCode === ref.courseCode &&
+          String(b.teachingCentre || "").toLowerCase() === String(ref.teachingCentre || "").toLowerCase()
+      );
+    });
+    batch = [...batch, ...undatedSiblings];
+
+    // Deduplicate by termKey so if an advisor switched schedules within 20 mins, ONLY the newest slot per term is kept!
+    const dedupedBatch = [];
+    const seenTerms = new Set();
+    batch.forEach((b) => {
+      const tKey = extractBookingTermKey(b) || normClassKeyForRebook(b.className || b.courseDescription);
+      if (tKey && seenTerms.has(tKey)) return;
+      if (tKey) seenTerms.add(tKey);
+      dedupedBatch.push(b);
+    });
+
+    // Sort batch chronologically by term / startDate (e.g. T2 -> T3 -> T4)
+    dedupedBatch.sort((a, b) => {
+      const da = extractBookingStartEndDates(a).startNum || 99999999;
+      const db = extractBookingStartEndDates(b).startNum || 99999999;
+      if (da !== db) return da - db;
+      return String(a.className || "").localeCompare(String(b.className || ""));
+    });
+
+    const rebookableKeys = new Set(dedupedBatch.map(getBookingRebookKey));
     return {
-      allCancelled: sorted,
-      latestBatch,
-      latestDate,
-      count: latestBatch.length,
+      allCancelled: dedupedBatch,
+      latestBatch: dedupedBatch,
+      rebookableKeys,
+      latestDate: newest.bookingDate || "",
+      matchedAgentRecord: false,
+      count: dedupedBatch.length,
     };
   }
 
@@ -1292,7 +1616,10 @@
     s = s
       .replace(/\s*\bEmpty$/i, "")
       .trim()
-      .replace(/(?:Object abbr\.|Academic Session \(Desc\.\)|Academic Year|Start Date|End Date|CancDate|User Name|Amount)\s*$/i, "")
+      .replace(
+        /\s*(?:Object abbr\.|Academic Session \(Desc\.\)|Academic Year|Start Date|End Date|CancDate|Date in Format YYYYMMDD|User Name|Amount|Crcy|Canc\.\s*Reason \(Desc\.\)|Attended Status|Origin module booking|Booking Status|Installment plan type ID)\s*$/i,
+        ""
+      )
       .trim();
     if (!s || /^0000$/i.test(s) || /^00:00:00$/i.test(s) || /^empty$/i.test(s)) return "";
     return s;
@@ -1373,14 +1700,24 @@
       const vals = innerInputs.map((inp) => readInputOrLsdataValue(inp)).filter(Boolean);
       return vals.join(" ");
     }
-    // Clone and strip SAP hidden accessibility / screen-reader helper spans before reading textContent
+    // Clone and strip SAP hidden accessibility / screen-reader helper spans before reading textContent.
+    // Note: Keep `.urAccessKey` intact because SAP puts the first letter of labels (e.g. `<span class="urAccessKey">D</span>ate`) inside it.
     const clone = el.cloneNode ? el.cloneNode(true) : el;
     if (clone.querySelectorAll) {
       clone
-        .querySelectorAll('.lsHd, .urTxtHlp, .urHlp, .lsField--aria, [aria-hidden="true"], [style*="display:none"], [style*="display: none"], [style*="visibility:hidden"], [id$="-lbl"], [id$="-aria"], [class*="ScreenReader"]')
+        .querySelectorAll(
+          '.lsHd, .urTxtHlp, .urHlp, .lsField--aria, [class*="pseudoHidden"], [id$="-ariadescription"], [id$="-ariatutor"], [aria-hidden="true"], [style*="display:none"], [style*="display: none"], [style*="visibility:hidden"], [id$="-lbl"], [id$="-aria"], [class*="ScreenReader"]'
+        )
         .forEach((n) => n.remove());
     }
-    return stripSapPlaceholderText(clone.textContent || "");
+    const cleanTxt = stripSapPlaceholderText(clone.textContent || "");
+    if (cleanTxt) return cleanTxt;
+    if (ct === "CB" && el.getAttribute) {
+      const ls = el.getAttribute("lsdata") || "";
+      const mVal = ls.match(/["'](?:5|value)["']\s*:\s*["']([^"']+)["']/i);
+      if (mVal && mVal[1]) return stripSapPlaceholderText(mVal[1]);
+    }
+    return "";
   }
 
   function ensureDomRoot(vdomOrHtml) {
@@ -1635,7 +1972,10 @@
 
     const labels = Array.from(root.querySelectorAll('label, [ct="L"]'));
     labels.forEach((lbl) => {
-      const rawText = cleanSapCellText(lbl.textContent || "").replace(/:\s*$/, "").trim();
+      const rawText = cleanSapCellText(lbl.textContent || "")
+        .replace(/:\s*$/, "")
+        .replace(/^([A-Za-z])\s+(ate|ime\s*slot|ttendance\s*status|nstalment\s*type|ank\s*instalment)$/i, "$1$2")
+        .trim();
       if (!rawText) return;
       const keyLower = rawText.toLowerCase();
 
@@ -1647,7 +1987,7 @@
         if (target) val = extractSapNodeValue(target);
       }
 
-      // 2. Fallback or multi-column extraction in same row (e.g. Changed: FESSAM 22.11.2026 14:55:19, or Amount + Currency EGP)
+      // 2. Fallback or multi-column extraction in same row (e.g. Changed: MABDELMALAK 02.12.2026 12:38:12, or Amount + Currency EGP)
       const parentTd = lbl.closest("td");
       const parentTr = lbl.closest("tr");
       if (parentTd && parentTr) {
@@ -1663,8 +2003,9 @@
           }
           if (!val && collected.length > 0) val = collected[0];
           if (keyLower === "payable amount" || keyLower === "discount amount" || keyLower === "total amount") {
-            const cur = collected.find((c) => /^[A-Z]{3}$/.test(c));
-            if (cur && !itemTotalCurrency) itemTotalCurrency = cur;
+            const curItem = collected.find((c) => /^[A-Z]{3}(?:\s|$)/.test(c));
+            const curM = curItem ? curItem.match(/^([A-Z]{3})\b/) : null;
+            if (curM && !itemTotalCurrency) itemTotalCurrency = curM[1];
           }
           if (keyLower === "changed" || keyLower === "created") {
             const combined = [];
@@ -1769,17 +2110,35 @@
       let user = "";
       let date = "";
       let time = "";
-      joined.forEach((item) => {
-        if (/^\d{2}\.\d{2}\.\d{4}$/.test(item)) date = item;
-        else if (/^\d{2}:\d{2}(?::\d{2})?$/.test(item)) time = item;
-        else if (!user) user = item;
+      joined.forEach((rawItem) => {
+        const item = stripSapPlaceholderText(rawItem);
+        if (!item) return;
+        const dM = item.match(/\b(\d{2}\.\d{2}\.\d{4})\b/);
+        const tM = item.match(/\b(\d{2}:\d{2}(?::\d{2})?)\b/);
+        if (dM && !date) {
+          date = dM[1];
+          const rem = stripSapPlaceholderText(item.replace(dM[0], "").trim());
+          if (rem && !user) user = rem;
+          return;
+        }
+        if (tM && !time) {
+          time = tM[1];
+          return;
+        }
+        if (!user && !/^(?:user\s*name|date\s+in\s+format)/i.test(item)) {
+          user = item;
+        }
       });
-      return { user, date, time, raw: joined.join(" ") };
+      return { user, date, time, raw: [user, date, time].filter(Boolean).join(" ") || joined.join(" ") };
     };
 
+    const fullText = cleanSapCellText(root.textContent || "");
+    const regHdrM = fullText.match(/Registration:\s*(\d{7,12})\s*,[^,]*,[^,]*,\s*([A-Za-z0-9.+ -]{1,20})/i);
+    const headerLevel = regHdrM ? regHdrM[2].trim() : "";
+
     let ptDate = pick("date", "test date", "appointment date", "consultation date");
-    let ptTimeSlot = pick("time slot", "timeslot", "time");
-    let ptAttendanceStatus = pick("attendance status", "attendance");
+    let ptTimeSlot = pick("time slot", "timeslot", "time").replace(/\s+/g, " ").trim();
+    let ptAttendanceStatus = pick("attendance status", "attended status", "attendance");
 
     // Fallback scan of ComboBox / Input values inside Placement test section if label `for` was indirect
     if (!ptTimeSlot || !ptDate) {
@@ -1788,12 +2147,16 @@
         const v = readInputOrLsdataValue(inp);
         if (!v) continue;
         if (!ptTimeSlot && /^\d{1,2}:\d{2}(?::\d{2})?\s*[-–]\s*\d{1,2}:\d{2}(?::\d{2})?/.test(v)) {
-          ptTimeSlot = v;
+          ptTimeSlot = v.replace(/\s+/g, " ").trim();
         }
       }
     }
 
+    const catalogBegin = pick("begin", "start date");
+    const catalogEnd = pick("end", "end date");
+
     return {
+      headerLevel,
       itemTotal: {
         payableAmount: pick("payable amount"),
         discountAmount: pick("discount amount"),
@@ -1816,8 +2179,10 @@
         origin: pick("origin"),
         status: pick("status"),
         className: pick("class"),
-        begin: pick("begin", "start date") || ptDate,
-        end: pick("end", "end date") || ptDate,
+        begin: ptDate || catalogBegin,
+        end: ptDate || catalogEnd,
+        catalogBegin,
+        catalogEnd,
         cancDate: pick("canc.date", "canc. date", "cancellation date"),
         reason: pick("reason"),
       },
@@ -1878,6 +2243,9 @@
     extractListViewClassIds,
     findRecentCancelledBookings,
     cancelledBookingToClassItem,
+    getBookingRebookKey,
+    recordAgentReservationBatch,
+    getAgentReservationBatch,
     isPrebookedBooking,
     isBookedBooking,
     isActiveBooking,

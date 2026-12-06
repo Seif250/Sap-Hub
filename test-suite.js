@@ -296,7 +296,176 @@
     );
 
     // =========================================================================
-    // 5. Optional Live SAP FPL9 Smoke Test (when options.live === true)
+    // 4b. Smart 24h Auto-Cancelled Reservation Rebook Engine Tests
+    // =========================================================================
+    const mockNow = new Date(2026, 11, 1, 15, 0, 0); // 01.12.2026
+    // Case A: Cancelled class followed by attended/booked course -> MUST NOT be rebookable!
+    const supersededRes = SAP.findRecentCancelledBookings(
+      [
+        { courseCode: "AGU-AD Beg", courseDescription: "Beginner", className: "AGU Beg B Sun/Mon 6:00 PM T4", session: "2026 13.09.2026 12.08.2027", status: "Booked", bookingDate: "28.11.2026", bookingTime: "14:00:00" },
+        { courseCode: "AGU-AD Beg", courseDescription: "Beginner", className: "AGU Beg A Sun/Mon 6:00 PM T3", session: "2026 13.09.2026 12.08.2027", status: "Booking Cancelled", bookingDate: "20.11.2026", bookingTime: "12:00:00" },
+      ],
+      "0099990001",
+      mockNow
+    );
+    assert(
+      "Rebook Engine",
+      "Cancelled class followed by attended/booked course is NEVER rebookable",
+      supersededRes.count === 0,
+      `count=${supersededRes.count}`
+    );
+
+    // Case B: Multi-term 2-term reservation expired after 24h + older cancelled attempts -> ONLY those exact 2 terms returned!
+    const multiTermRes = SAP.findRecentCancelledBookings(
+      [
+        { courseCode: "CTS-PP2", courseDescription: "Primary Plus 2", className: "CTS PriPlus2 Fri 10:00 AM T3", session: "2026 13.09.2026 12.08.2027", status: "Booking Cancelled", bookingDate: "30.11.2026", bookingTime: "16:22:10" },
+        { courseCode: "CTS-PP2", courseDescription: "Primary Plus 2", className: "CTS PriPlus2 Fri 10:00 AM T2", session: "2026 13.09.2026 12.08.2027", status: "Booking Cancelled", bookingDate: "30.11.2026", bookingTime: "16:22:05" },
+        { courseCode: "CTS-PP2", courseDescription: "Primary Plus 2", className: "CTS PriPlus2 Sat 02:00 PM T2", session: "2026 13.09.2026 12.08.2027", status: "Booking Cancelled", bookingDate: "30.11.2026", bookingTime: "10:05:00" },
+        { courseCode: "CTS-PP1", courseDescription: "Primary Plus 1", className: "CTS PriPlus1 Fri 10:00 AM T1", session: "2025 01.09.2025 01.08.2026", status: "Booking Cancelled", bookingDate: "15.09.2025", bookingTime: "11:00:00" },
+      ],
+      "0099990002",
+      mockNow
+    );
+    assert(
+      "Rebook Engine",
+      "Multi-term (2 terms) 24h auto-cancel picks ONLY the latest 2-term batch (excludes earlier tries & old history)",
+      multiTermRes.count === 2 &&
+        multiTermRes.latestBatch.every((b) => /Fri 10:00 AM T[23]/.test(b.className)),
+      `count=${multiTermRes.count}, classes=${multiTermRes.latestBatch.map((x) => x.className).join(" | ")}`
+    );
+
+    // Case C: Exact Agent Reservation Memory (`recordAgentReservationBatch`) picks ONLY the 3 terms booked by the advisor!
+    SAP.recordAgentReservationBatch(
+      "0099990003",
+      [
+        { className: "HEL Beg B Tue/Wed 6:00 PM T4", _courseCode: "HEL-AD Beg", startDate: "10.01.2027", endDate: "10.02.2027" },
+        { className: "HEL Beg C Tue/Wed 6:00 PM T5", _courseCode: "HEL-AD Beg", startDate: "15.02.2027", endDate: "15.03.2027" },
+        { className: "HEL Beg D Tue/Wed 6:00 PM T6", _courseCode: "HEL-AD Beg", startDate: "20.03.2027", endDate: "20.04.2027" },
+      ],
+      mockNow.getTime() - 25 * 60 * 60 * 1000
+    );
+    const agentMemRes = SAP.findRecentCancelledBookings(
+      [
+        { courseCode: "HEL-AD Beg", className: "HEL Beg B Tue/Wed 6:00 PM T4", session: "2026 13.09.2026 12.08.2027", status: "Booking Cancelled", bookingDate: "30.11.2026" },
+        { courseCode: "HEL-AD Beg", className: "HEL Beg C Tue/Wed 6:00 PM T5", session: "2026 13.09.2026 12.08.2027", status: "Booking Cancelled", bookingDate: "30.11.2026" },
+        { courseCode: "HEL-AD Beg", className: "HEL Beg D Tue/Wed 6:00 PM T6", session: "2026 13.09.2026 12.08.2027", status: "Booking Cancelled", bookingDate: "30.11.2026" },
+        { courseCode: "HEL-AD Beg", className: "HEL Beg A Sun/Mon 8:00 PM T4", session: "2026 13.09.2026 12.08.2027", status: "Booking Cancelled", bookingDate: "30.11.2026" },
+      ],
+      "0099990003",
+      mockNow
+    );
+    assert(
+      "Rebook Engine",
+      "Agent reservation tracker restores ONLY the exact 3 terms booked by advisor",
+      agentMemRes.matchedAgentRecord === true && agentMemRes.count === 3 && !agentMemRes.latestBatch.some((b) => /Beg A/.test(b.className)),
+      `matchedAgent=${agentMemRes.matchedAgentRecord}, count=${agentMemRes.count}`
+    );
+
+    // =========================================================================
+    // 5. Registration Details & Booking History Parser Tests (v9.0)
+    // =========================================================================
+    const paddedCells = " ".repeat(12600);
+    const mockBhXml = `<table><tbody>
+      <tr id="WD0A30-mrss-cont-none-Row-0">
+        <td data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB_ATS.ID_00010042:LIST_VIEW.SM_SHORT_FPM_CE.1"}}}'>AGU-BCE</td>
+        <td data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB_ATS.ID_00010042:LIST_VIEW.SMSTATUST_FPM_CE.1"}}}'>Prebooked</td>
+        <td data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB_ATS.ID_00010042:LIST_VIEW.BOOKDATE_FPM_CE.1"}}}'>03.12.2026</td>
+        <td data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB_ATS.ID_00010042:LIST_VIEW.BOOKTIME_FPM_CE.1"}}}'>17:03:50</td>
+      </tr>
+      <tr id="WD0A30-mrss-cont-none-Row-1">
+        <td><a id="WD0A7D" ct="LN" data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB_ATS.ID_00010042:LIST_VIEW.SM_SHORT_FPM_CE.2"}}}'>EG AD OLCons</a></td>
+        <td data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB_ATS.ID_00010042:LIST_VIEW.E_STEXT_FPM_CE.2"}}}'>EG Adult Online/Phone Consultation Dec26</td>
+        <td><!-- ${paddedCells} --></td>
+        <td data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB_ATS.ID_00010042:LIST_VIEW.ORIGIN_FPM_CE.2"}}}'>Webshop</td>
+        <td data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB_ATS.ID_00010042:LIST_VIEW.SMSTATUST_FPM_CE.2"}}}'>Completed with Success</td>
+        <td data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB_ATS.ID_00010042:LIST_VIEW.BOOKDATE_FPM_CE.2"}}}'>02.12.2026</td>
+        <td data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB_ATS.ID_00010042:LIST_VIEW.BOOKTIME_FPM_CE.2"}}}'>11:00:11</td>
+      </tr>
+    </tbody></table>`;
+    const parsedBh = SAP.parseBookingHistoryScreen(null, mockBhXml);
+    const lastBh = parsedBh.bookings && parsedBh.bookings[1];
+    assert(
+      "Reg Details Parser",
+      "parseBookingHistoryScreen preserves bookingDate/bookingTime on >12KB last row",
+      Boolean(lastBh && lastBh.bookingDate === "02.12.2026" && lastBh.bookingTime === "11:00:11" && lastBh.linkId === "WD0A7D"),
+      lastBh ? `date=${lastBh.bookingDate}, time=${lastBh.bookingTime}, link=${lastBh.linkId}` : "missing last row"
+    );
+
+    const mockRegHtml = `
+      <div>
+        <div id="WD16-title">Registration:0061773693,mostafa ahmed,mohamed,A2</div>
+        <div id="WD40" ct="P" lsdata='{"8":"Header data"}' class="lsPanelStack--panel"></div>
+        <div id="WD4B" ct="P" lsdata='{"8":"Registrations"}' class="lsPanelStack--panel lsPanelStack--panel-selected"></div>
+        <table id="WD5F" ct="STCS" data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB_ATS.ID_00010018:LIST_VIEW.DYNAMIC_TABLE"}}}' crc="1"><tbody></tbody></table>
+        <table><tbody>
+          <tr>
+            <td><label for="WD018E">Payable Amount</label></td>
+            <td><span id="WD018E" ct="TV">200,00<span class="lsTextView--pseudoHidden" id="WD018E-ariadescription">Amount</span></span></td>
+            <td><span id="WD0190" ct="TV">EGP<span class="lsTextView--pseudoHidden" id="WD0190-ariadescription">Crcy</span></span></td>
+          </tr>
+          <tr>
+            <td><label for="WD01E5"><span class="urAccessKey">D</span>ate</label></td>
+            <td><input id="WD01E5" value=" 02.12.2026 " /></td>
+            <td><label for="WD0201"><span class="urAccessKey">T</span>ime slot</label></td>
+            <td><input id="WD0201" value=" 14:30:00  - 15:00:00" /></td>
+            <td><label for="WD020F"><span class="urAccessKey">A</span>ttendance Status</label></td>
+            <td><input id="WD020F" value="Attended" /></td>
+          </tr>
+          <tr>
+            <td><label for="WD0236">Course</label></td>
+            <td><span id="WD0236" ct="TV">EG AD OLCons<span class="lsTextView--pseudoHidden" id="WD0236-ariadescription">Object abbr.</span></span></td>
+            <td><label for="WD025C">Class</label></td>
+            <td><span id="WD025C" ct="TV">EG Adult Online/Phone Consultation Dec26<span class="lsTextView--pseudoHidden" id="WD025C-ariadescription">Class</span></span></td>
+            <td><label for="WD0260">Begin</label></td>
+            <td><span id="WD0260" ct="TV">01.12.2026<span class="lsTextView--pseudoHidden" id="WD0260-ariadescription">Start Date</span></span></td>
+            <td><label for="WD0264">End</label></td>
+            <td><span id="WD0264" ct="TV">31.12.2026<span class="lsTextView--pseudoHidden" id="WD0264-ariadescription">End Date</span></span></td>
+          </tr>
+          <tr>
+            <td><label for="WD0292">Changed</label></td>
+            <td><span id="WD0292" ct="TV">MABDELMALAK<span class="lsTextView--pseudoHidden" id="WD0292-ariadescription">User Name</span></span></td>
+            <td><span id="WD0294" ct="TV">02.12.2026<span class="lsTextView--pseudoHidden" id="WD0294-ariadescription">Date in Format YYYYMMDD</span></span></td>
+            <td><span id="WD0296" ct="TV">12:38:12</span></td>
+          </tr>
+          <tr>
+            <td><label for="WD029B">Created</label></td>
+            <td><span id="WD029B" ct="TV">T_SRT_CO<span class="lsTextView--pseudoHidden" id="WD029B-ariadescription">User Name</span></span></td>
+            <td><span id="WD029D" ct="TV">02.12.2026<span class="lsTextView--pseudoHidden" id="WD029D-ariadescription">Date in Format YYYYMMDD</span></span></td>
+            <td><span id="WD029F" ct="TV">11:00:12</span></td>
+          </tr>
+        </tbody></table>
+      </div>`;
+    const parsedCtl = SAP.parseRegistrationControls(mockRegHtml, true);
+    assert(
+      "Reg Details Parser",
+      "parseRegistrationControls detects regListTableId & active Registrations tab with decoded WebAssistant data-hint",
+      parsedCtl.regListTableId === "WD5F" && parsedCtl.activePanelTitle === "Registrations",
+      `regListTableId=${parsedCtl.regListTableId}, activePanelTitle=${parsedCtl.activePanelTitle}`
+    );
+
+    const parsedDet = SAP.parseRegistrationDetailsPanel(mockRegHtml);
+    assert(
+      "Reg Details Parser",
+      "parseRegistrationDetailsPanel strips pseudoHidden spans & extracts Consultation slot, Created/Changed & Fees",
+      parsedDet.headerLevel === "A2" &&
+        parsedDet.placementTest.date === "02.12.2026" &&
+        parsedDet.placementTest.timeSlot === "14:30:00 - 15:00:00" &&
+        parsedDet.placementTest.attendanceStatus === "Attended" &&
+        parsedDet.courseDetails.className === "EG Adult Online/Phone Consultation Dec26" &&
+        parsedDet.courseDetails.begin === "02.12.2026" &&
+        parsedDet.changeData.created.user === "T_SRT_CO" &&
+        parsedDet.changeData.created.date === "02.12.2026" &&
+        parsedDet.changeData.created.time === "11:00:12" &&
+        parsedDet.changeData.changed.user === "MABDELMALAK" &&
+        parsedDet.changeData.changed.date === "02.12.2026" &&
+        parsedDet.changeData.changed.time === "12:38:12" &&
+        parsedDet.itemTotal.payableAmount === "200,00" &&
+        parsedDet.itemTotal.currency === "EGP",
+      `created=${JSON.stringify(parsedDet.changeData.created)}, pt=${JSON.stringify(parsedDet.placementTest)}, cur=${parsedDet.itemTotal.currency}`
+    );
+
+    // =========================================================================
+    // 6. Optional Live SAP FPL9 Smoke Test (when options.live === true)
     // =========================================================================
     if (options.live && Svc && Svc.fetchStudentAccountBalance) {
       const liveIds = options.liveIds || ["0061330599", "0061767519", "0061766514", "0061761149"];

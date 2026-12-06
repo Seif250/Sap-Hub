@@ -4,8 +4,8 @@
 // ============================================================================
 (function (global) {
   const React = global.React;
-  const { useState, useEffect } = React;
-  const { html, Icon, egp, fmtDate, bookingDates, bookingStatusTone, breakdown } = global.UIKit;
+  const { useState, useEffect, useMemo } = React;
+  const { html, Icon, egp, fmtDate, bookingDates, bookingStatusTone, isConsultation, breakdown } = global.UIKit;
   const KB = global.BCKnowledgeBase;
   const SAPC = global.SAPClient;
   const Svc = global.SapService;
@@ -582,7 +582,19 @@
   // ==========================================================================
   // Registration Details Modal (SAP ZHER_WA_REGISTRATION read-only view)
   // ==========================================================================
-  function RegistrationDetailsModal({ booking, studentId, studentName, cachedResult, onDetailsLoaded, onSelectRow, onRebook, onClose }) {
+  function RegistrationDetailsModal({
+    booking,
+    studentId,
+    studentName,
+    accountBalance = null,
+    allBookings = [],
+    cachedResult,
+    onDetailsLoaded,
+    onSelectRow,
+    onRebook,
+    canRebook = false,
+    onClose,
+  }) {
     const [loading, setLoading] = useState(!cachedResult);
     const [step, setStep] = useState("");
     const [error, setError] = useState("");
@@ -648,15 +660,22 @@
     const isNegAmt = (val) => String(val || "").trim().endsWith("-") || String(val || "").trim().startsWith("-");
     const cleanVal = (v) => {
       let s = String(v || "").trim().replace(/\s*\bEmpty$/i, "").trim();
-      s = s.replace(/(?:Object abbr\.|Academic Session \(Desc\.\)|Academic Year|Start Date|End Date|CancDate|User Name|Amount)\s*$/i, "").trim();
+      s = s
+        .replace(
+          /\s*(?:Object abbr\.|Academic Session \(Desc\.\)|Academic Year|Start Date|End Date|CancDate|Date in Format YYYYMMDD|User Name|Amount|Crcy|Canc\.\s*Reason \(Desc\.\)|Attended Status|Origin module booking|Booking Status|Installment plan type ID)\s*$/i,
+          ""
+        )
+        .trim();
       if (!s || /^0000$/i.test(s) || /^00:00:00$/i.test(s) || /^empty$/i.test(s)) {
         return "";
       }
       return s;
     };
+
     const dates = bookingDates(booking);
     const hasLiveMatch = Boolean(liveData && liveData.foundInRegistrations);
-    const det = (hasLiveMatch && liveData && liveData.details) || {};
+    // Keep extracted details even if row wasn't highlighted in active LIST_VIEW
+    const det = (liveData && liveData.details) || {};
     const matched = (hasLiveMatch && liveData && liveData.matchedRow) || {};
     const cd = det.courseDetails || {};
     const ch = det.changeData || {};
@@ -665,7 +684,7 @@
     const pt = det.placementTest || {};
     const services = det.services || [];
     const regs = (liveData && liveData.registrations) || [];
-    const totalCurrency = it.currency || (services[0] && services[0].currency) || "EGP";
+    const totalCurrency = cleanVal(it.currency) || (services[0] && cleanVal(services[0].currency)) || (accountBalance && accountBalance.currency) || "EGP";
 
     const pickUntruncatedClass = (...cands) => {
       const valid = cands.map(cleanVal).filter(Boolean);
@@ -673,40 +692,166 @@
       return full || valid[0] || "—";
     };
 
-    const displayCourse = cleanVal(cd.course) || cleanVal(matched.course) || booking.courseCode || "—";
+    const displayCourse = cleanVal(cd.course) || cleanVal(matched.course) || cleanVal(booking.courseCode) || "—";
     const displayYear = cleanVal(cd.year) || cleanVal(matched.year) || (String(booking.session || "").match(/\b(20\d{2})\b/)?.[1]) || "—";
     const displayPeriod = cleanVal(cd.period) || cleanVal(matched.period) || dates.sessionName || "—";
-    const displayOrigin = cleanVal(cd.origin) || cleanVal(matched.bookingSource) || booking.bookingSource || "—";
-    const displayStatus = cleanVal(cd.status) || cleanVal(matched.status) || booking.status || "—";
+    const displayOrigin = cleanVal(cd.origin) || cleanVal(matched.bookingSource) || cleanVal(booking.bookingSource) || "—";
+    const displayStatus = cleanVal(cd.status) || cleanVal(matched.status) || cleanVal(booking.status) || "—";
     const rawClass = pickUntruncatedClass(booking.className, cd.className, matched.className, booking.courseDescription);
     const displayClass = fmtClsTime(rawClass);
+    const displayCourseTitle = fmtClsTime(cleanVal(booking.courseDescription) || displayClass || displayCourse);
+    const displayCentre = cleanVal(booking.teachingCentre) || "—";
     const schedInfo = (SAPC && SAPC.parseClassScheduleInfo) ? SAPC.parseClassScheduleInfo(rawClass, booking.session || "") : {};
+    const isConsultType = Boolean(isConsultation(booking) || /consult|placement|adcon|ylcon|\bpt\b/i.test(`${displayCourse} ${rawClass} ${displayCourseTitle}`));
+
     const ptDate = cleanVal(pt.date) || "";
     const ptTimeSlotRaw = cleanVal(pt.timeSlot) || cleanVal(booking.appointmentTimeSlot) || "";
-    const ptTimeSlotFormatted = ptTimeSlotRaw ? fmtClsTime(ptTimeSlotRaw) : "";
+    const ptTimeSlotFormatted = ptTimeSlotRaw ? fmtClsTime(ptTimeSlotRaw.replace(/\s+/g, " ").trim()) : "";
     const ptAttendanceStatus = cleanVal(pt.attendanceStatus) || cleanVal(booking.attendanceStatus) || "";
+    const headerLevel = cleanVal(det.headerLevel) || "";
     const exactTimeRange = (use12Hour ? schedInfo.timeRange12h : schedInfo.timeRange24h) || ptTimeSlotFormatted;
     const exactDays = schedInfo.daysText || "";
     const exactScheduleSummary = [exactDays, exactTimeRange].filter(Boolean).join(" · ");
 
     const liveBegin = ptDate || cleanVal(cd.begin) || cleanVal(matched.startDate) || "";
     const liveEnd = ptDate || cleanVal(cd.end) || cleanVal(matched.endDate) || "";
-    const isCatalogPeriod = Boolean(dates.isAnnualPeriod || /permanent\s*offer/i.test(dates.sessionName || booking.session || ""));
-    const hasExactDates = Boolean(liveBegin || booking.actualStartDate || !isCatalogPeriod);
+    const isCatalogPeriod = Boolean(dates.isAnnualPeriod || /permanent\s*offer/i.test(`${dates.sessionName || ""} ${displayPeriod || ""} ${booking.session || ""}`));
+    const hasExactDates = Boolean(ptDate || cleanVal(booking.actualStartDate) || cleanVal(matched.startDate) || (!isCatalogPeriod && (liveBegin || dates.start)));
     const displayBegin = liveBegin || cleanVal(booking.actualStartDate) || (hasExactDates ? dates.start : "") || "";
     const displayEnd = liveEnd || cleanVal(booking.actualEndDate) || (hasExactDates ? dates.end : "") || "";
-    const isSameDayAppointment = Boolean(displayBegin && (!displayEnd || displayBegin === displayEnd) && (ptDate || ptTimeSlotFormatted || /consult|placement/i.test(`${rawClass} ${displayCourse}`)));
+    const isSameDayAppointment = Boolean(isConsultType || (displayBegin && (!displayEnd || displayBegin === displayEnd) && (ptDate || ptTimeSlotFormatted)));
     const displayCancDate = cleanVal(cd.cancDate) || "";
     const displayReason = cleanVal(cd.reason) || "";
+    const isCancelledBooking = /cancel/i.test(displayStatus);
+    const isPrebookedBooking = !isCancelledBooking && /prebook|reserv/i.test(displayStatus);
 
     const changedUser = cleanVal(ch.changed && ch.changed.user);
     const changedDate = cleanVal(ch.changed && ch.changed.date);
     const changedTimeRaw = cleanVal(ch.changed && ch.changed.time);
     const changedTime = changedTimeRaw ? fmtClsTime(changedTimeRaw) : "";
     const createdUser = cleanVal(ch.created && ch.created.user);
-    const createdDate = cleanVal(ch.created && ch.created.date) || booking.bookingDate || "";
+    const createdDate = cleanVal(ch.created && ch.created.date) || cleanVal(booking.bookingDate) || "";
     const createdTimeRaw = cleanVal(ch.created && ch.created.time) || cleanVal(booking.bookingTime);
     const createdTime = createdTimeRaw ? fmtClsTime(createdTimeRaw) : "";
+
+    const describeActor = (user, originHint) => {
+      const u = cleanVal(user);
+      const o = cleanVal(originHint);
+      const isWebshopUser = /^T_SRT_CO$/i.test(u) || /^WEBSHOP$/i.test(u) || /^SAP_WFRT$/i.test(u);
+      const isWebshopOrigin = /webshop|online|portal/i.test(o);
+      if (isWebshopUser || (!u && isWebshopOrigin)) {
+        return {
+          title: "Online Self-Booking (Webshop)",
+          arSub: "الطالب حجز بنفسه أونلاين",
+          sysTag: u ? `SAP System: ${u}` : "",
+          tone: "blue",
+        };
+      }
+      if (u) {
+        return {
+          title: `Advisor: ${u}`,
+          arSub: isWebshopOrigin ? "تعديل من خدمة العملاء / مستشار" : (o && o !== "—" ? `${o} · موظف خدمة العملاء` : "حجز عن طريق موظف"),
+          sysTag: o && o !== "—" ? o : "",
+          tone: "slate",
+        };
+      }
+      if (o && o !== "—") {
+        return {
+          title: o,
+          arSub: "مصدر الحجز المسجل في SAP",
+          sysTag: "",
+          tone: "slate",
+        };
+      }
+      return {
+        title: "Not recorded in History table",
+        arSub: "اضغط Refresh SAP لقراءة اسم الموظف من السجل",
+        sysTag: "",
+        tone: "muted",
+      };
+    };
+
+    const createdActor = describeActor(createdUser, displayOrigin);
+    const changedActor = changedUser ? describeActor(changedUser, "") : null;
+    const hasMeaningfulChange = Boolean(
+      changedUser &&
+      (changedUser !== createdUser ||
+        (changedDate && changedDate !== createdDate) ||
+        (changedTimeRaw && changedTimeRaw !== createdTimeRaw))
+    );
+
+    // Cross-reference SAP FPL9 Account Balance (already loaded on profile) by Class/Course name
+    const fpl9Match = (() => {
+      if (!accountBalance || (!Array.isArray(accountBalance.lineItems) && !Array.isArray(accountBalance.payments))) {
+        return null;
+      }
+      const normMatch = (s) =>
+        String(s || "")
+          .replace(/\.{2,}$|…$/, "")
+          .replace(/(\d{1,2}):(\d{2})\s*(am|pm)/gi, "")
+          .replace(/[\s\-_/–—\(\):]+/g, "")
+          .toLowerCase();
+      const targetKeys = [rawClass, booking.className, booking.courseDescription, matched.className]
+        .map(normMatch)
+        .filter((x) => x.length >= 6);
+      const targetBeg = String(rawClass || booking.className || "").match(/\bbeg\s*([a-e])\b/i)?.[1]?.toLowerCase() || "";
+      const items = (accountBalance.lineItems || []).filter((li) => {
+        const liNorm = normMatch(li.classCourse || "");
+        if (!liNorm) return false;
+        const liBeg = String(li.classCourse || "").match(/\bbeg\s*([a-e])\b/i)?.[1]?.toLowerCase() || "";
+        if (targetBeg && liBeg && targetBeg !== liBeg) return false;
+        return targetKeys.some((k) => liNorm === k || liNorm.includes(k) || k.includes(liNorm));
+      });
+      if (items.length === 0) return null;
+
+      const regNo = (items.find((i) => i.regNo) || {}).regNo || "";
+      const feeLines = items.filter((i) => !i.isPaymentLine && i.debitVal > 0);
+      const payLines = items.filter((i) => i.isPaymentLine);
+      const openItem = items.find((i) => i.openVal > 0.01);
+      const clearingDocs = new Set(items.map((i) => i.clearingDoc || i.docNo).filter(Boolean));
+      const matchingReceipt = (accountBalance.payments || []).find(
+        (p) => clearingDocs.has(p.docNo) || (regNo && Array.isArray(p.regNos) && p.regNos.includes(regNo))
+      );
+
+      const feeVal = feeLines.reduce((sum, i) => sum + (i.debitVal || 0), 0);
+      const paidVal = matchingReceipt
+        ? matchingReceipt.netAmount
+        : payLines.reduce((sum, i) => sum + Math.max(0, (i.creditVal || 0) - (i.debitVal || 0)), 0);
+      const openVal = items.reduce((sum, i) => sum + Math.max(0, i.openVal || 0), 0);
+      const isPaid = !isCancelledBooking && !openItem && (paidVal > 0 || (feeLines.length > 0 && openVal <= 0.01));
+      return {
+        regNo,
+        feeVal,
+        paidVal,
+        openVal,
+        isPaid,
+        hasOpenDue: Boolean(openItem || openVal > 0.01),
+        dueDate: (openItem && openItem.dueDate) || "",
+        receiptNo: (matchingReceipt && matchingReceipt.docNo) || (payLines[0] && payLines[0].docNo) || "",
+        payDate: (matchingReceipt && matchingReceipt.postedDate) || (payLines[0] && payLines[0].postedDate) || "",
+        methodLabel:
+          (matchingReceipt && matchingReceipt.methodLabel) ||
+          (payLines[0] && payLines[0].docType ? (SAPC && SAPC.mapPaymentDocType ? SAPC.mapPaymentDocType(payLines[0].docType) : payLines[0].docType) : ""),
+        currency: (items[0] && items[0].currency) || totalCurrency,
+      };
+    })();
+
+    // Sibling bookings booked at the same moment (fallback when SAP MODREGID shows single or archived table)
+    const siblingBookings = (() => {
+      if (regs.length > 1 || !Array.isArray(allBookings) || allBookings.length <= 1) return [];
+      const bDate = cleanVal(booking.bookingDate);
+      const bTime = cleanVal(booking.bookingTime);
+      if (!bDate) return [];
+      return allBookings.filter((ob) => {
+        if (!ob || ob === booking) return false;
+        if (cleanVal(ob.bookingDate) !== bDate) return false;
+        if (bTime && cleanVal(ob.bookingTime) && Math.abs(
+          (parseInt(bTime.slice(0, 2), 10) * 60 + parseInt(bTime.slice(3, 5), 10)) -
+          (parseInt(cleanVal(ob.bookingTime).slice(0, 2), 10) * 60 + parseInt(cleanVal(ob.bookingTime).slice(3, 5), 10))
+        ) > 5) return false;
+        return (ob.className !== booking.className || ob.status !== booking.status);
+      });
+    })();
 
     const fieldRow = (lbl, val, mono = false, valueCls = "text-slate-900") => html`
       <div className="flex flex-col gap-0.5 bg-slate-50/80 border border-slate-200/80 rounded-[8px] px-2.5 py-1.5">
@@ -714,8 +859,14 @@
         <span className=${`text-[12.5px] font-semibold ${valueCls} ${mono ? "num font-mono" : ""}`}>${val || "—"}</span>
       </div>`;
 
+    const displayPayableLabel = it.payableAmount
+      ? fmtAmt(it.payableAmount, totalCurrency)
+      : fpl9Match && fpl9Match.feeVal > 0
+      ? fmtAmt(fpl9Match.feeVal, fpl9Match.currency)
+      : "—";
+
     return html`<div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs grid place-items-center z-[75] p-4" onClick=${onClose}>
-      <div className="card modal-pop w-full max-w-[840px] max-h-[90vh] flex flex-col shadow-2xl overflow-hidden bg-white" onClick=${(e) => e.stopPropagation()}>
+      <div className="card modal-pop w-full max-w-[880px] max-h-[90vh] flex flex-col shadow-2xl overflow-hidden bg-white" onClick=${(e) => e.stopPropagation()}>
         <div className="px-5 py-3.5 border-b flex items-center justify-between gap-3 bg-gradient-to-r from-slate-50 to-blue-50/40" style=${{ borderColor: "var(--line)" }}>
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-9 h-9 rounded-lg grid place-items-center shrink-0 shadow-xs" style=${{ background: "var(--bc-blue)", color: "#fff" }}>
@@ -724,13 +875,15 @@
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="font-bold text-[15px] truncate" style=${{ color: "var(--bc-navy)" }}>
-                  Registration Details · ${fmtClsTime(booking.courseDescription || booking.courseCode || displayCourse)}
+                  ${displayCourseTitle}
                 </span>
                 <${Pill} tone=${bookingStatusTone(displayStatus)}>${displayStatus}</${Pill}>
                 ${hasLiveMatch && html`<span className="pill pill-green !text-[10px] font-semibold">Live SAP Verified</span>`}
+                ${fpl9Match && fpl9Match.isPaid && html`<span className="pill pill-green !text-[10px] font-bold">Paid · ${fmtAmt(fpl9Match.paidVal || fpl9Match.feeVal, fpl9Match.currency)}</span>`}
+                ${fpl9Match && fpl9Match.hasOpenDue && !isCancelledBooking && html`<span className="pill pill-amber !text-[10px] font-bold">Unpaid · ${fmtAmt(fpl9Match.openVal, fpl9Match.currency)} Due</span>`}
               </div>
               <div className="text-[11.5px] muted truncate">
-                ${studentName ? `${studentName} · ` : ""}ID ${studentId} · ${displayClass}
+                ${studentName ? `${studentName} · ` : ""}ID ${studentId}${displayCentre !== "—" ? ` · ${displayCentre}` : ""}${fpl9Match && fpl9Match.regNo ? ` · Reg #${fpl9Match.regNo}` : ""}
               </div>
             </div>
           </div>
@@ -774,84 +927,172 @@
               <${Icon} name="alert" size=${15} className="shrink-0 mt-0.5 text-amber-600" />
               <div>
                 <b>Live SAP lookup note: </b>${error}
-                <div className="text-[11px] opacity-80 mt-0.5">Showing dates and details already loaded from SAP Booking History below.</div>
+                <div className="text-[11px] opacity-80 mt-0.5">Showing booking info already loaded from SAP Booking History & Account Balance below.</div>
               </div>
             </div>
           `}
 
-          ${liveData && !liveData.foundInRegistrations && !loading && html`
-            <div className="rounded-[8px] px-3 py-2 bg-slate-50 border border-slate-200 text-slate-700 flex items-center gap-2 text-[11.5px]">
-              <${Icon} name="info" size=${14} className="text-blue-600 shrink-0" />
-              <span>This booking is not listed in the active SAP Registrations table (or was archived). Showing Booking History info below.</span>
-            </div>
-          `}
-
-          <!-- Schedule Summary Hero -->
-          ${(exactScheduleSummary || displayBegin || dates.start || booking.bookingDate) && html`
-            <div className="rounded-[10px] bg-gradient-to-r from-blue-50/90 to-indigo-50/70 border border-blue-200 px-3.5 py-2.5 flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[10.5px] font-bold uppercase tracking-wider text-blue-800 bg-blue-100/90 px-2 py-0.5 rounded">
-                  ${isSameDayAppointment ? `Appointment (${use12Hour ? "12h" : "24h"})` : `Class Schedule (${use12Hour ? "12h" : "24h"})`}
+          <!-- 4 Clear Summary Cards (What, When, Who & When Booked, Fees & Payment) -->
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <!-- Card 1: What was booked -->
+            <div className="rounded-[10px] border border-blue-200/80 bg-gradient-to-br from-blue-50/75 to-white p-3.5 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-blue-900 flex items-center gap-1.5">
+                  <${Icon} name="cap" size=${14} className="text-blue-700" />
+                  <span>إيه الحجز · What Was Booked</span>
                 </span>
-                <span className="text-[13.5px] font-bold text-slate-900 select-text">
-                  ${isSameDayAppointment && displayBegin
-                    ? `${fmtDate(displayBegin)}${ptTimeSlotFormatted ? ` · ${ptTimeSlotFormatted}` : ""}`
-                    : (exactScheduleSummary || displayClass)}
+                <span className="pill pill-blue !text-[10px] font-bold">
+                  ${isConsultType ? "Placement / Consultation" : "Course Booking"}
                 </span>
+              </div>
+              <div className="text-[13.5px] font-bold text-slate-900 leading-snug select-text">${displayClass}</div>
+              <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+                <span className="pill pill-gray !text-[10.5px] font-mono font-semibold">${displayCourse}</span>
                 ${schedInfo.termText && html`<span className="pill pill-amber !text-[10.5px] font-bold font-mono">${schedInfo.termText}</span>`}
-                ${booking.bookingDate && html`
-                  <span className="pill pill-slate !text-[10.5px] font-medium">
-                    Booked: ${fmtDate(booking.bookingDate)}
+                ${displayCentre !== "—" && html`<span className="pill pill-slate !text-[10.5px]">${displayCentre}</span>`}
+                ${headerLevel && html`<span className="pill pill-green !text-[10.5px] font-bold">Level: ${headerLevel}</span>`}
+              </div>
+              ${booking.teacherName && html`
+                <div className="text-[11.5px] text-slate-700"><b>Teacher:</b> ${booking.teacherName}</div>
+              `}
+            </div>
+
+            <!-- Card 2: Exact Appointment / Class Dates & Schedule -->
+            <div className="rounded-[10px] border border-emerald-200/80 bg-gradient-to-br from-emerald-50/65 to-white p-3.5 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-emerald-950 flex items-center gap-1.5">
+                  <${Icon} name="clock" size=${14} className="text-emerald-700" />
+                  <span>${isSameDayAppointment ? "ميعاد المقابلة / الاختبار · Appointment" : "مواعيد الكورس · Class Schedule"}</span>
+                </span>
+                ${ptAttendanceStatus && html`
+                  <span className=${`pill ${/attend/i.test(ptAttendanceStatus) ? "pill-green" : /no\s*show|absen|cancel/i.test(ptAttendanceStatus) ? "pill-red" : "pill-amber"} !text-[10px] font-bold`}>
+                    ${ptAttendanceStatus}
                   </span>
                 `}
               </div>
-              <div className="text-right">
-                <div className="text-[12.5px] font-mono font-bold text-blue-950 num whitespace-nowrap">
-                  ${displayBegin || displayEnd
-                    ? (isSameDayAppointment && displayBegin === displayEnd
-                        ? `${fmtDate(displayBegin)}${ptTimeSlotFormatted ? ` (${ptTimeSlotFormatted})` : ""}`
-                        : `${displayBegin ? fmtDate(displayBegin) : "—"} → ${displayEnd ? fmtDate(displayEnd) : "—"}`)
-                    : "Attendance dates pending SAP"}
-                </div>
-                ${!hasExactDates && !loading && html`
-                  <div className="text-[10px] text-amber-700 font-medium">
-                    Catalog Period: ${dates.start ? fmtDate(dates.start) : "—"} → ${dates.end ? fmtDate(dates.end) : "—"} (click Refresh SAP for exact attendance dates)
-                  </div>
+              <div className="text-[14px] font-bold text-slate-900 num">
+                ${isSameDayAppointment
+                  ? (displayBegin
+                      ? `${fmtDate(displayBegin)}${ptTimeSlotFormatted ? ` · ${ptTimeSlotFormatted}` : ""}`
+                      : (loading ? "جاري تحميل الميعاد من SAP…" : "الميعاد غير مسجل في هذا السجل"))
+                  : (displayBegin || displayEnd
+                      ? `${displayBegin ? fmtDate(displayBegin) : "—"} → ${displayEnd ? fmtDate(displayEnd) : "—"}`
+                      : (loading ? "جاري تحميل التواريخ…" : "التواريخ غير متاحة"))}
+              </div>
+              <div className="text-[11.5px] text-slate-700 flex items-center gap-2 flex-wrap">
+                ${exactScheduleSummary && !isSameDayAppointment && html`
+                  <span className="font-semibold text-blue-900">${exactScheduleSummary}</span>
+                `}
+                ${isConsultType && displayPeriod !== "—" && html`
+                  <span className="muted">Offer: ${displayYear !== "—" ? `${displayYear} ` : ""}${displayPeriod}</span>
+                `}
+                ${!isConsultType && dates.periodStart && displayBegin && dates.periodStart !== displayBegin && html`
+                  <span className="muted">Session Period: ${fmtDate(dates.periodStart)} → ${fmtDate(dates.periodEnd)}</span>
                 `}
               </div>
             </div>
-          `}
 
-          <!-- Placement Test / Consultation Appointment Slot (SAP Placement test section) -->
-          ${(ptDate || ptTimeSlotFormatted || ptAttendanceStatus) && html`
-            <div className="rounded-[10px] border border-emerald-200 bg-emerald-50/55 p-3 space-y-2">
+            <!-- Card 3: Who booked / modified & exact timestamps -->
+            <div className="rounded-[10px] border border-slate-200 bg-gradient-to-br from-slate-50/90 to-white p-3.5 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
+                  <${Icon} name="user" size=${14} className="text-slate-600" />
+                  <span>مين حجز وامتى · Booked By & When</span>
+                </span>
+                ${displayOrigin !== "—" && html`<span className="pill pill-slate !text-[10px] font-semibold">${displayOrigin}</span>`}
+              </div>
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="font-bold text-[13px] flex items-center gap-1.5 text-emerald-950">
-                  <${Icon} name="clock" size=${15} className="text-emerald-700" />
-                  <span>Placement Test / Consultation Appointment</span>
+                <div>
+                  <div className="text-[13px] font-bold text-slate-900">${createdActor.title}</div>
+                  <div className="text-[11px] text-slate-500" dir="rtl">${createdActor.arSub}</div>
                 </div>
-                ${ptTimeSlotFormatted && html`
-                  <span className="pill pill-blue !text-[11px] font-bold font-mono">${ptTimeSlotFormatted}</span>
+                <div className="text-right">
+                  <div className="text-[12.5px] font-mono font-bold text-[#092b57] num">
+                    ${createdDate ? fmtDate(createdDate) : (loading ? "…" : "—")}${createdTime ? ` · ${createdTime}` : ""}
+                  </div>
+                  ${createdActor.sysTag && html`<div className="text-[10px] font-mono muted">${createdActor.sysTag}</div>`}
+                </div>
+              </div>
+              ${hasMeaningfulChange && changedActor && html`
+                <div className="pt-1.5 border-t border-slate-200/70 flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-slate-600">
+                    <b>آخر تعديل (Changed):</b> ${changedActor.title}
+                  </span>
+                  <span className="font-mono font-semibold text-slate-800 num">
+                    ${changedDate ? fmtDate(changedDate) : ""}${changedTime ? ` · ${changedTime}` : ""}
+                  </span>
+                </div>
+              `}
+              ${displayCancDate && html`
+                <div className="pt-1.5 border-t border-red-200/70 flex items-center justify-between gap-2 text-[11px] text-red-700 font-semibold">
+                  <span>Cancelled on: ${fmtDate(displayCancDate)}</span>
+                  ${displayReason && html`<span>Reason: ${displayReason}</span>`}
+                </div>
+              `}
+            </div>
+
+            <!-- Card 4: Fees & Payment Status (Live SAP + FPL9 cross-check) -->
+            <div className="rounded-[10px] border border-amber-200/80 bg-gradient-to-br from-amber-50/45 to-white p-3.5 flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
+                  <${Icon} name="coins" size=${14} className="text-amber-700" />
+                  <span>الرسوم والدفع · Fees & Payment</span>
+                </span>
+                ${fpl9Match
+                  ? (fpl9Match.isPaid
+                      ? html`<span className="pill pill-green !text-[10px] font-bold">Paid ✓ · تم الدفع</span>`
+                      : fpl9Match.hasOpenDue
+                      ? html`<span className="pill pill-amber !text-[10px] font-bold">Awaiting Payment · بانتظار الدفع</span>`
+                      : null)
+                  : isPrebookedBooking
+                  ? html`<span className="pill pill-amber !text-[10px] font-bold">Prebooked · بانتظار الدفع</span>`
+                  : (isCancelledBooking ? html`<span className="pill pill-red !text-[10px]">Cancelled</span>` : null)}
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="text-[15px] font-bold text-[#092b57] num">${displayPayableLabel}</div>
+                ${it.discountAmount && !/^0(?:[.,]0+)?$/.test(cleanVal(it.discountAmount)) && html`
+                  <span className="text-[11px] font-semibold text-emerald-700 num">
+                    Discount: ${fmtAmt(it.discountAmount, totalCurrency)}
+                  </span>
                 `}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                ${fieldRow("Appointment Date", (ptDate || displayBegin) ? fmtDate(ptDate || displayBegin) : "—", true, "text-emerald-950")}
-                ${fieldRow(`Time Slot (${use12Hour ? "12h" : "24h"})`, ptTimeSlotFormatted || "—", true, "text-[#092b57]")}
-                ${fieldRow("Attendance Status", ptAttendanceStatus || "Not specified")}
-              </div>
+              ${fpl9Match ? html`
+                <div className="text-[11px] text-slate-700 space-y-0.5 pt-1 border-t border-amber-200/60">
+                  ${fpl9Match.receiptNo && html`
+                    <div className="flex items-center justify-between gap-2">
+                      <span><b>Receipt / Doc #:</b> <span className="font-mono">${fpl9Match.receiptNo}</span></span>
+                      <span className="font-semibold">${fpl9Match.methodLabel || ""}${fpl9Match.payDate ? ` · ${fmtDate(fpl9Match.payDate)}` : ""}</span>
+                    </div>
+                  `}
+                  ${fpl9Match.regNo && html`
+                    <div className="flex items-center justify-between gap-2 text-[10.5px] muted">
+                      <span>SAP Reg. No.: <span className="font-mono font-semibold text-slate-700">${fpl9Match.regNo}</span></span>
+                      ${fpl9Match.hasOpenDue && fpl9Match.dueDate && html`<span className="text-amber-800 font-semibold">Due: ${fmtDate(fpl9Match.dueDate)}</span>`}
+                    </div>
+                  `}
+                </div>
+              ` : html`
+                <div className="text-[11px] muted">
+                  ${po.instalmentType
+                    ? `Instalment: ${po.instalmentType}`
+                    : isPrebookedBooking
+                    ? "حجز مبدئي (مهلة 24 ساعة) — لم يتم تسجيل إيصال دفع بعد في الحساب"
+                    : "No separate payment receipt linked in FPL9 for this booking."}
+                </div>
+              `}
             </div>
-          `}
+          </div>
 
-          <!-- Course Details (mirrors SAP Registration details -> Course details) -->
+          <!-- SAP Technical Course & Change Details (compact collapsible-feel card) -->
           <div className="rounded-[10px] border p-3 space-y-2.5" style=${{ borderColor: "var(--line)" }}>
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="font-bold text-[13px] flex items-center gap-1.5" style=${{ color: "var(--bc-navy)" }}>
-                <${Icon} name="cap" size=${15} className="muted" />
-                <span>Course details</span>
+              <div className="font-bold text-[12.5px] flex items-center gap-1.5" style=${{ color: "var(--bc-navy)" }}>
+                <${Icon} name="info" size=${14} className="muted" />
+                <span>SAP Record Fields</span>
               </div>
-              ${hasLiveMatch && html`
-                <span className="pill pill-green !text-[10.5px] font-semibold">Live from SAP Registration</span>
-              `}
+              <span className="text-[10.5px] muted">
+                ${hasLiveMatch ? "Synced live from SAP ZHER_WA_REGISTRATION" : "From SAP Booking History"}
+              </span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
               ${fieldRow("Course", displayCourse, true)}
@@ -861,58 +1102,18 @@
               ${fieldRow("Status", displayStatus)}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
-              <div className="sm:col-span-2">
-                ${fieldRow("Class", displayClass)}
-              </div>
-              ${fieldRow("Begin", displayBegin ? fmtDate(displayBegin) : "—", true)}
-              ${fieldRow("End", displayEnd ? fmtDate(displayEnd) : "—", true)}
-              ${fieldRow("Canc.Date", displayCancDate ? fmtDate(displayCancDate) : "—", true)}
-            </div>
-            ${(displayReason || (dates.periodStart && displayBegin && dates.periodStart !== displayBegin)) && html`
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                ${displayReason && fieldRow("Reason", displayReason)}
-                ${dates.periodStart && displayBegin && dates.periodStart !== displayBegin && fieldRow(
-      "Academic Period Range",
-      `${fmtDate(dates.periodStart)} → ${fmtDate(dates.periodEnd)}`,
-      true
-    )}
-              </div>
-            `}
-          </div>
-
-          <!-- Change Data (Created / Changed user, date & time) -->
-          <div className="rounded-[10px] border p-3 space-y-2" style=${{ borderColor: "var(--line)" }}>
-            <div className="font-bold text-[13px] flex items-center gap-1.5" style=${{ color: "var(--bc-navy)" }}>
-              <${Icon} name="note" size=${15} className="muted" />
-              <span>Change data</span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div className="bg-slate-50/80 border border-slate-200/80 rounded-[8px] px-3 py-2 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-slate-500 uppercase">Created</span>
-                <div className="flex items-center gap-2 font-mono text-[12px] font-semibold text-slate-900">
-                  <span>${createdUser || "—"}</span>
-                  <span className="text-slate-300">·</span>
-                  <span>${createdDate ? fmtDate(createdDate) : "—"}</span>
-                  ${createdTime && html`<span className="text-slate-500">${createdTime}</span>`}
-                </div>
-              </div>
-              <div className="bg-slate-50/80 border border-slate-200/80 rounded-[8px] px-3 py-2 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-slate-500 uppercase">Changed</span>
-                <div className="flex items-center gap-2 font-mono text-[12px] font-semibold text-slate-900">
-                  <span>${changedUser || "—"}</span>
-                  <span className="text-slate-300">·</span>
-                  <span>${changedDate ? fmtDate(changedDate) : "—"}</span>
-                  ${changedTime && html`<span className="text-slate-500">${changedTime}</span>`}
-                </div>
-              </div>
+              <div className="sm:col-span-2">${fieldRow("Class", displayClass)}</div>
+              ${fieldRow(isSameDayAppointment ? "Appointment Date" : "Start Date", displayBegin ? fmtDate(displayBegin) : "—", true)}
+              ${fieldRow(isSameDayAppointment ? "Time Slot" : "End Date", isSameDayAppointment ? (ptTimeSlotFormatted || "—") : (displayEnd ? fmtDate(displayEnd) : "—"), true)}
+              ${fieldRow(displayCancDate ? "Canc. Date" : (ptAttendanceStatus ? "Attendance" : "Canc. Date"), displayCancDate ? fmtDate(displayCancDate) : (ptAttendanceStatus || "—"), Boolean(displayCancDate))}
             </div>
           </div>
 
           <!-- Course fee and Services + Item total -->
           ${(services.length > 0 || it.payableAmount || it.totalAmount || po.instalmentType) && html`
             <div className="rounded-[10px] border p-3 space-y-2.5" style=${{ borderColor: "var(--line)" }}>
-              <div className="font-bold text-[13px] flex items-center justify-between" style=${{ color: "var(--bc-navy)" }}>
-                <span className="flex items-center gap-1.5"><${Icon} name="coins" size=${15} className="muted" />Course fee and Services</span>
+              <div className="font-bold text-[12.5px] flex items-center justify-between" style=${{ color: "var(--bc-navy)" }}>
+                <span className="flex items-center gap-1.5"><${Icon} name="coins" size=${14} className="muted" />Course fee and Services</span>
                 ${po.instalmentType && html`<span className="pill pill-blue !text-[10.5px]">Instalment: ${po.instalmentType}</span>`}
               </div>
               ${services.length > 0 && html`
@@ -960,7 +1161,7 @@
           ${regs.length > 1 && html`
             <div className="rounded-[10px] border p-3 space-y-2" style=${{ borderColor: "var(--line)" }}>
               <div className="flex items-center justify-between gap-2">
-                <div className="font-bold text-[12.5px] text-slate-700">All Registrations in Active SAP Table (${regs.length})</div>
+                <div className="font-bold text-[12.5px] text-slate-700">Grouped Classes in This SAP Registration (${regs.length})</div>
                 ${onSelectRow && html`<span className="text-[10.5px] muted">Click a row to inspect</span>`}
               </div>
               <div className="overflow-x-auto border rounded-[8px]" style=${{ borderColor: "var(--line)" }}>
@@ -994,6 +1195,28 @@
               </div>
             </div>
           `}
+
+          ${regs.length <= 1 && siblingBookings.length > 0 && html`
+            <div className="rounded-[10px] border p-3 space-y-2 bg-slate-50/50" style=${{ borderColor: "var(--line)" }}>
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-bold text-[12.5px] text-slate-700">Other Bookings Created at the Same Time (${siblingBookings.length})</div>
+                ${createdDate && html`<span className="text-[10.5px] font-mono muted">${fmtDate(createdDate)}${createdTime ? ` · ${createdTime}` : ""}</span>`}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                ${siblingBookings.map((sb, idx) => html`
+                  <button
+                    key=${idx}
+                    type="button"
+                    onClick=${() => onSelectRow && onSelectRow(sb)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[7px] border bg-white hover:border-blue-400 hover:bg-blue-50/40 text-[11.5px] transition-colors"
+                  >
+                    <span className="font-semibold text-slate-800">${fmtClsTime(sb.className || sb.courseDescription || sb.courseCode)}</span>
+                    <${Pill} tone=${bookingStatusTone(sb.status)}>${sb.status || "—"}</${Pill}>
+                  </button>
+                `)}
+              </div>
+            </div>
+          `}
         </div>
 
         <div className="px-5 py-3 border-t flex items-center justify-between gap-2 bg-slate-50/70" style=${{ borderColor: "var(--line)" }}>
@@ -1002,7 +1225,7 @@
             Read-only view · SAP registration lock (EZ_COURSE_REG) automatically released
           </span>
           <div className="flex items-center gap-2">
-            ${onRebook && /cancel/i.test(displayStatus) && html`
+            ${onRebook && canRebook && isCancelledBooking && html`
               <button type="button" className="btn !h-8 !px-3 text-[12px] font-semibold !bg-amber-50 hover:!bg-amber-100 !text-amber-800 !border-amber-300"
                 onClick=${() => { onClose(); onRebook(booking); }}>
                 <${Icon} name="zap" size=${13} className="text-amber-600" />

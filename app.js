@@ -755,10 +755,23 @@
     });
     const [progPinned, setProgPinned] = useState(false);
     const [progHover, setProgHover] = useState(false);
+    const progTimerRef = useRef(null);
     const [balPinned, setBalPinned] = useState(false);
     const [balHover, setBalHover] = useState(false);
     const balTimerRef = useRef(null);
     const [copyStep, setCopyStep] = useState(null);
+
+    const openProgHover = () => {
+      if (progTimerRef.current) {
+        clearTimeout(progTimerRef.current);
+        progTimerRef.current = null;
+      }
+      setProgHover(true);
+    };
+    const closeProgHover = () => {
+      if (progTimerRef.current) clearTimeout(progTimerRef.current);
+      progTimerRef.current = setTimeout(() => setProgHover(false), 160);
+    };
 
     const openBalHover = () => {
       if (balTimerRef.current) {
@@ -956,14 +969,34 @@
                   </div>
                 ` : html`
                   <div className="flex items-center gap-1.5 flex-wrap">
-                    <b>${m.level || html`<${Missing} />`}</b>
+                    ${(() => {
+                      const hasNextStepResult = Boolean(
+                        prog &&
+                        m.isAdult &&
+                        prog.isAdultBeginner &&
+                        prog.recommendedBookingLevel &&
+                        prog.recommendedBookingLevel !== m.level
+                      );
+                      const primaryDisplayLevel = hasNextStepResult ? prog.recommendedBookingLevel : m.level;
+                      return html`
+                        <b
+                          className=${prog ? "cursor-pointer hover:text-blue-700 transition-colors" : ""}
+                          onClick=${() => prog && setProgPinned((v) => !v)}
+                          onMouseEnter=${() => prog && openProgHover()}
+                          onMouseLeave=${() => prog && closeProgHover()}
+                          title=${hasNextStepResult ? `Next level: ${primaryDisplayLevel} (Started at ${m.level}) — Hover or click for full roadmap` : ""}
+                        >
+                          ${primaryDisplayLevel || html`<${Missing} />`}
+                        </b>
+                      `;
+                    })()}
                     ${prog && !m.isAdult && html`
                       <button
                         type="button"
                         className=${`pill ${prog.isUpgradeReadyNow ? "pill-green" : prog.isUpgradeReadyAfterPrebooked ? "pill-amber" : "pill-blue"} cursor-pointer hover:shadow-sm transition-all flex items-center gap-1 !py-0.5 !px-2 font-bold`}
                         onClick=${() => setProgPinned((v) => !v)}
-                        onMouseEnter=${() => setProgHover(true)}
-                        onMouseLeave=${() => setProgHover(false)}
+                        onMouseEnter=${openProgHover}
+                        onMouseLeave=${closeProgHover}
                         title="Click to pin or hover to preview progression details"
                       >
                         <span>${prog.isUpgradeReadyNow
@@ -979,11 +1012,11 @@
                         type="button"
                         className="pill pill-green cursor-pointer hover:shadow-sm transition-all flex items-center gap-1 !py-0.5 !px-2 font-bold"
                         onClick=${() => setProgPinned((v) => !v)}
-                        onMouseEnter=${() => setProgHover(true)}
-                        onMouseLeave=${() => setProgHover(false)}
-                        title="Completed with Success \u2014 Click to view Beginner progression details"
+                        onMouseEnter=${openProgHover}
+                        onMouseLeave=${closeProgHover}
+                        title="Completed with Success — Hover or click to view Beginner progression details"
                       >
-                        <span>\u2191 Book Next: ${prog.recommendedBookingLevel || prog.nextLevel}</span>
+                        <span>Passed ${m.level} ✓ · Details</span>
                         <${Icon} name="chevDown" size=${11} />
                       </button>
                     `}
@@ -992,8 +1025,8 @@
                         type="button"
                         className="pill pill-blue cursor-pointer hover:shadow-sm transition-all flex items-center gap-1 !text-[10px] !py-0.5 !px-2 font-bold"
                         onClick=${() => setProgPinned((v) => !v)}
-                        onMouseEnter=${() => setProgHover(true)}
-                        onMouseLeave=${() => setProgHover(false)}
+                        onMouseEnter=${openProgHover}
+                        onMouseLeave=${closeProgHover}
                         title="Hover or click to view full Beginner + BCE bundle roadmap & level sources"
                       >
                         <span>Enrolled: ${prog.activeLevelsSummary || prog.activeBooking.level || prog.currentLevel}${prog.activeBceSummary ? ` + ${prog.activeBceSummary}` : ""}</span>
@@ -1005,8 +1038,8 @@
                         type="button"
                         className="pill pill-blue cursor-pointer hover:shadow-sm transition-all flex items-center gap-1 !text-[10px] !py-0.5 !px-2 font-semibold"
                         onClick=${() => setProgPinned((v) => !v)}
-                        onMouseEnter=${() => setProgHover(true)}
-                        onMouseLeave=${() => setProgHover(false)}
+                        onMouseEnter=${openProgHover}
+                        onMouseLeave=${closeProgHover}
                         title="Hover or click to view level source details"
                       >
                         <span>${prog.activeBceSummary ? `Active: ${prog.activeBceSummary}` : "Level Info"}</span>
@@ -1036,8 +1069,8 @@
               ${showProg && html`
                 <div
                   className="absolute left-0 top-full mt-1.5 z-40 w-[420px] max-w-[95vw]"
-                  onMouseEnter=${() => setProgHover(true)}
-                  onMouseLeave=${() => setProgHover(false)}
+                  onMouseEnter=${openProgHover}
+                  onMouseLeave=${closeProgHover}
                 >
                   <${ProgressionCard}
                     prog=${prog}
@@ -1222,7 +1255,7 @@
   const { Toggle, PricingPanel, PricingScreen, PageTitle, MappingScreen, SettingsModal, RegistrationDetailsModal } = global.AppScreens;
   // Booking history
   // ==========================================================================
-  function BookingHistory({ bookings, error, progression, onRebook, onInspectBooking, maxHeight = 400 }) {
+  function BookingHistory({ bookings, error, progression, rebookableInfo, onRebook, onInspectBooking, maxHeight = 400 }) {
     const counts = {
       all: bookings.length,
       courses: bookings.filter((b) => !isConsultation(b)).length,
@@ -1238,9 +1271,7 @@
       }
     }, [bookings.length]);
 
-    const hasAnyPrebooked = (bookings || []).some(
-      (b) => !isConsultation(b) && SAPC.isPrebookedBooking && SAPC.isPrebookedBooking(b)
-    );
+    const rebookKeys = (rebookableInfo && rebookableInfo.rebookableKeys) || new Set();
     const rows = useMemo(() => {
       const rawFiltered = bookings
         .filter((b) => (filter === "all" ? true : filter === "courses" ? !isConsultation(b) : isConsultation(b)))
@@ -1350,8 +1381,8 @@
               <tbody>${rows.map((r, i) => {
                 const fmt12 = SAPC.formatClassTime12h || ((x) => x);
                 const isCan = /(?:booking\s*)?cancel/i.test(r.status || "");
-                const termAlreadyBooked = SAPC.isTermAlreadyBooked ? SAPC.isTermAlreadyBooked(r, bookings) : false;
-                const showRebookBtn = isCan && !isConsultation(r) && !hasAnyPrebooked && !termAlreadyBooked;
+                const rowRebookKey = SAPC.getBookingRebookKey ? SAPC.getBookingRebookKey(r) : "";
+                const showRebookBtn = Boolean(isCan && !isConsultation(r) && rowRebookKey && rebookKeys.has(rowRebookKey));
                 const isNew = Boolean(r.isNewlyBooked || r._isNew);
                 return html`<tr key=${i}
                   onClick=${() => onInspectBooking && onInspectBooking(r)}
@@ -1435,8 +1466,26 @@
 
   function CancelledReservationsBanner({ cancelledInfo, onRebook }) {
     if (!cancelledInfo || cancelledInfo.count === 0) return null;
-    const isMultiple = cancelledInfo.count > 1;
+    const batch = cancelledInfo.latestBatch || [];
     const fmt12 = SAPC.formatClassTime12h || ((x) => x);
+    const [selectedIdxSet, setSelectedIdxSet] = useState(() => new Set(batch.map((_, idx) => idx)));
+
+    useEffect(() => {
+      setSelectedIdxSet(new Set((cancelledInfo.latestBatch || []).map((_, idx) => idx)));
+    }, [cancelledInfo.count, cancelledInfo.latestDate]);
+
+    const toggleIdx = (idx) => {
+      setSelectedIdxSet((prev) => {
+        const next = new Set(prev);
+        if (next.has(idx)) next.delete(idx);
+        else next.add(idx);
+        return next;
+      });
+    };
+
+    const selectedItems = batch.filter((_, idx) => selectedIdxSet.has(idx));
+    const isMultiple = batch.length > 1;
+
     return html`
       <div className="card p-3 border-amber-300 bg-amber-50/85 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-start gap-2.5 min-w-0">
@@ -1446,24 +1495,41 @@
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="font-bold text-amber-950 text-[13px]">
-                ${isMultiple ? `${cancelledInfo.count} Cancelled Reservations Detected` : "Cancelled Reservation Detected"}
+                ${isMultiple ? `24h Expired Reservation Batch (${batch.length} Terms)` : "24h Expired Reservation Detected"}
               </span>
-              <span className="pill pill-red !text-[10px] font-bold">Expired (24h Auto-Cancel)</span>
+              <span className="pill pill-red !text-[10px] font-bold">Auto-Cancelled (Unpaid 24h)</span>
+              ${cancelledInfo.matchedAgentRecord && html`
+                <span className="pill pill-blue !text-[10px] font-bold">Your Reservation</span>
+              `}
               ${cancelledInfo.latestDate && html`
                 <span className="text-amber-800 text-[11.5px] font-medium">Booked on: ${fmtDate(cancelledInfo.latestDate)}</span>
               `}
             </div>
             <div className="mt-1.5 flex items-center gap-1.5 flex-wrap text-[11.5px]">
-              ${cancelledInfo.latestBatch.map((b, idx) => {
+              ${batch.map((b, idx) => {
                 const dates = bookingDates(b);
                 const branchName = b.teachingCentre ? b.teachingCentre.replace(/\s*Teaching Centre/i, "") : "";
+                const checked = selectedIdxSet.has(idx);
                 return html`
-                  <span key=${idx} className="inline-flex items-center gap-1.5 bg-white/90 border border-amber-200 px-2.5 py-1 rounded-[6px] text-slate-800 shadow-2xs">
+                  <label
+                    key=${idx}
+                    className=${`inline-flex items-center gap-1.5 border px-2.5 py-1 rounded-[6px] shadow-2xs cursor-pointer select-none transition-all ${
+                      checked ? "bg-white border-amber-300 text-slate-900" : "bg-white/50 border-slate-200 text-slate-400 opacity-70"
+                    }`}
+                  >
+                    ${isMultiple && html`
+                      <input
+                        type="checkbox"
+                        className="accent-amber-600"
+                        checked=${checked}
+                        onChange=${() => toggleIdx(idx)}
+                      />
+                    `}
                     <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-1 rounded">#${idx + 1}</span>
                     <b className="text-slate-800">${fmt12(b.className || b.courseDescription || b.courseCode)}</b>
                     ${branchName && html`<span className="text-slate-500 text-[11px]">(${branchName})</span>`}
                     ${dates.start && html`<span className="text-slate-400 text-[10.5px] num">${fmtDate(dates.start)} → ${fmtDate(dates.end)}</span>`}
-                  </span>
+                  </label>
                 `;
               })}
             </div>
@@ -1472,11 +1538,16 @@
         <div className="flex items-center gap-2 shrink-0 self-end md:self-center">
           <button
             type="button"
-            className="btn btn-primary !h-8 !px-3 text-[12px] font-bold !bg-amber-600 hover:!bg-amber-700 !border-amber-600 text-white flex items-center gap-1.5 shadow-sm"
-            onClick=${() => onRebook(cancelledInfo.latestBatch)}
+            disabled=${selectedItems.length === 0}
+            className="btn btn-primary !h-8 !px-3 text-[12px] font-bold !bg-amber-600 hover:!bg-amber-700 !border-amber-600 text-white flex items-center gap-1.5 shadow-sm disabled:opacity-50"
+            onClick=${() => onRebook(selectedItems)}
           >
-            <${Icon} name="bolt" size=${13} />
-            <span>${isMultiple ? `Re-book All (${cancelledInfo.count} Classes)` : "Re-book Slot in 1-Click"}</span>
+            <${Icon} name="zap" size=${13} />
+            <span>
+              ${selectedItems.length > 1
+                ? `Re-book Selected (${selectedItems.length} Terms)`
+                : "Re-book Slot in 1-Click"}
+            </span>
           </button>
         </div>
       </div>
@@ -1487,7 +1558,7 @@
   // Student Lookup screen
   // ==========================================================================
   function LookupScreen({ ctx }) {
-    const { query, setQuery, runSearch, clear, loading, step, error, setError, results, current, pick, recentStudents, model, pricing, inputRef, cache, openSettings, bookingOpen, onToggleBooking, onRebookCancelled, onInspectBooking, onRefreshBalance, balanceRefreshing, setPage, studentTab, setStudentTab } = ctx;
+    const { query, setQuery, runSearch, clear, loading, step, error, setError, results, current, pick, recentStudents, model, pricing, rebookableInfo, inputRef, cache, openSettings, bookingOpen, onToggleBooking, onRebookCancelled, onInspectBooking, onRefreshBalance, balanceRefreshing, setPage, studentTab, setStudentTab } = ctx;
     const tab = studentTab || "history";
     const setTab = setStudentTab || (() => {});
     useEffect(() => { setTab("history"); }, [current && current.profile && current.profile.studentId]);
@@ -1546,6 +1617,9 @@
           onRefreshBalance=${onRefreshBalance}
           balanceRefreshing=${balanceRefreshing}
         />
+        ${rebookableInfo && rebookableInfo.count > 0 && html`
+          <${CancelledReservationsBanner} cancelledInfo=${rebookableInfo} onRebook=${onRebookCancelled} />
+        `}
         <div className="border-b flex" style=${{ borderColor: "var(--line)" }}>
           ${[
             ["history", `Booking History (${current.bookings.length})`, "calendar"],
@@ -1555,7 +1629,7 @@
             html`<button key=${k} className=${`tab ${tab === k ? "active" : ""}`} onClick=${() => setTab(k)}><${Icon} name=${ic} size=${14} />${l}</button>`)}
         </div>
         <div>
-          ${tab === "history" && html`<${BookingHistory} bookings=${current.bookings} error=${current.historyError} progression=${model.progression} onRebook=${onRebookCancelled} onInspectBooking=${onInspectBooking} />`}
+          ${tab === "history" && html`<${BookingHistory} bookings=${current.bookings} error=${current.historyError} progression=${model.progression} rebookableInfo=${rebookableInfo} onRebook=${onRebookCancelled} onInspectBooking=${onInspectBooking} />`}
           ${tab === "notes" && html`<${NotesPanel} profile=${current.profile} progression=${model.progression} model=${model} onRefreshBalance=${onRefreshBalance} balanceRefreshing=${balanceRefreshing} />`}
           ${tab === "pricing" && html`<div className="grid grid-cols-[260px_1fr] gap-3">
               <${RecentBookings} bookings=${current.bookings} onViewAll=${() => setTab("history")} />
@@ -2035,13 +2109,16 @@
         });
         setConn({ state: "connected", at: new Date() });
 
-        // Automatically hydrate exact Consultation / Placement Test date & time slot (e.g. 29.11.2026 · 11:00 - 11:30)
-        // in the background when a student has an active/prebooked Consultation without hydrated slot details!
+        // Automatically hydrate exact Consultation / Placement Test date & time slot (e.g. 02.12.2026 · 14:30 - 15:00)
+        // in the background when a student has an active/prebooked Consultation (or consultation-only history) without hydrated slot details!
+        const hasAnyCourseBookings = (finalRec.bookings || []).some((b) => !isConsultation(b));
         const unhydratedConsult = (finalRec.bookings || []).find((b) => {
           if (!isConsultation(b)) return false;
           const st = String(b.status || "").toLowerCase();
           if (st.includes("cancel")) return false;
-          return (!b.actualStartDate || !b.appointmentTimeSlot) && /prebook|book|reserv|wait/i.test(st);
+          const isUpcomingPt = /prebook|book|reserv|wait/i.test(st);
+          const isSoloCompletedPt = !hasAnyCourseBookings && /complet/i.test(st);
+          return (!b.actualStartDate || !b.appointmentTimeSlot) && (isUpcomingPt || isSoloCompletedPt);
         });
         if (unhydratedConsult && Svc.fetchRegistrationRowDetails) {
           Svc.fetchRegistrationRowDetails({ studentId: sId, booking: unhydratedConsult })
@@ -2133,6 +2210,9 @@
       if (items.length === 0) return;
 
       const isWaitlist = (meta && meta.bookingAction === "waitlist") || false;
+      if (!isWaitlist && SAPC.recordAgentReservationBatch) {
+        SAPC.recordAgentReservationBatch(sId, items);
+      }
       const statusStr = isWaitlist ? "Waitlisted" : "Reserved";
       const now = new Date();
       const todayStr = `${String(now.getDate()).padStart(2, "0")}.${String(now.getMonth() + 1).padStart(2, "0")}.${now.getFullYear()}`;
@@ -2332,6 +2412,8 @@
             actualEndDate: actualEnd || sel.actualEndDate,
             appointmentTimeSlot: ptTimeSlot || sel.appointmentTimeSlot,
             attendanceStatus: ptAttendance || sel.attendanceStatus,
+            bookingDate: sel.bookingDate || createdDate || sel.bookingDate,
+            bookingTime: sel.bookingTime || createdTime || sel.bookingTime,
           };
         }
         return sel;
@@ -2391,7 +2473,15 @@
       }
     }
 
-    const ctx = { query, setQuery, runSearch, clear, loading, step, error, setError, results, current, model, pricing, inputRef, cache,
+    const rebookableInfo = useMemo(() => {
+      if (!current || !Array.isArray(current.bookings) || !SAPC.findRecentCancelledBookings) {
+        return { allCancelled: [], latestBatch: [], rebookableKeys: new Set(), latestDate: null, count: 0 };
+      }
+      const sId = current.profile ? current.profile.studentId || current.profile.studentNumber : "";
+      return SAPC.findRecentCancelledBookings(current.bookings, sId);
+    }, [current]);
+
+    const ctx = { query, setQuery, runSearch, clear, loading, step, error, setError, results, current, model, pricing, rebookableInfo, inputRef, cache,
       recentStudents,
       pick: (r) => openRow(r), openSettings: () => setSettings(true),
       bookingOpen, onToggleBooking: () => setBookingOpen((v) => !v),
@@ -2416,10 +2506,13 @@
         booking=${selectedBookingDetail}
         studentId=${current.profile.studentId}
         studentName=${SAPC.formatStudentName(current.profile.fullName)}
+        accountBalance=${current.profile.accountBalance}
+        allBookings=${current.bookings}
         cachedResult=${regDetailsCache[getRegDetailKey(current.profile.studentId, selectedBookingDetail)] || null}
         onDetailsLoaded=${(res) => handleBookingDetailsLoaded(selectedBookingDetail, res)}
         onSelectRow=${handleSelectRegistrationRow}
         onRebook=${handleRebookCancelled}
+        canRebook=${Boolean(rebookableInfo && rebookableInfo.rebookableKeys && SAPC.getBookingRebookKey && rebookableInfo.rebookableKeys.has(SAPC.getBookingRebookKey(selectedBookingDetail)))}
         onClose=${() => setSelectedBookingDetail(null)}
       />`}
       ${bookingOpen && global.BookingModal && html`<${global.BookingModal}

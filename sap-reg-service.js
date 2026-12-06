@@ -25,6 +25,13 @@
     `sap-charset=utf-8&sap-wd-secure-id=${encodeURIComponent(secureId)}&${FESR_REG}&SAPEVENTQUEUE=${queue}`;
 
   let regSession = null; // { studentId, regUrl, contextUrl, secureId, cookie, centreKey, controls, popupOpen }
+  let regLock = Promise.resolve();
+  /** Serializes ZHER_WA_REGISTRATION detail lookups so concurrent modal/background calls never collide on EZ_COURSE_REG or regSession */
+  function withRegLock(fn) {
+    const next = regLock.then(fn, fn);
+    regLock = next.catch(() => { });
+    return next;
+  }
   let lastGuardiansByStudent = {};
   const scheduleCache = new Map(); // cacheKey -> { data, ts }
   const SCHEDULE_CACHE_TTL_MS = 180000; // 3 minutes
@@ -85,13 +92,10 @@
    * Releases any open ZHER_WA_REGISTRATION session by closing WDWL1 (if open) and pressing Back (WD028A / WD02DE)
    * so SAP immediately releases the ABAP Enqueue Lock EZ_COURSE_REG for the current user!
    */
-  async function releaseRegistrationSession(onStep) {
-    const rs = regSession;
+  async function releaseGivenRegSession(rs, onStep) {
     if (!rs || !rs.contextUrl || !rs.secureId) {
-      regSession = null;
       return;
     }
-    regSession = null;
     try {
       onStep && onStep("Releasing SAP Registration lock (EZ_COURSE_REG)…");
       if (rs.popupOpen) {
@@ -136,6 +140,12 @@
     } catch (e) {
       console.warn("Could not cleanly release SAP Registration session:", e);
     }
+  }
+
+  async function releaseRegistrationSession(onStep) {
+    const rs = regSession;
+    regSession = null;
+    return releaseGivenRegSession(rs, onStep);
   }
 
   async function obtainStudentRegistrationUrl(studentId, onStep) {
@@ -1874,17 +1884,19 @@
    * Immediately releases ZHER_WA_REGISTRATION (Back) so EZ_COURSE_REG lock is freed.
    * Never creates or saves any booking.
    */
-  async function fetchRegistrationRowDetails({ studentId, booking, onStep }) {
-    const cleanId = String(studentId || "").padStart(10, "0");
-    if (!cleanId || cleanId === "0000000000") {
-      throw new Error("Invalid Student ID.");
-    }
-    if (regSession) {
-      await releaseRegistrationSession();
-    }
+  function fetchRegistrationRowDetails({ studentId, booking, onStep }) {
+    return withRegLock(async () => {
+      const cleanId = String(studentId || "").padStart(10, "0");
+      if (!cleanId || cleanId === "0000000000") {
+        throw new Error("Invalid Student ID.");
+      }
+      if (regSession) {
+        await releaseRegistrationSession();
+      }
 
-    const regVdom = document.createElement("div");
-    try {
+      const regVdom = document.createElement("div");
+      let detailSession = null;
+      try {
       let info = null;
       if (booking) {
         info = await withSapLock(async () => {
@@ -1920,6 +1932,7 @@
             if (!Array.isArray(histList) || histList.length === 0) return "";
             const norm = (x) => String(x || "").trim().toLowerCase();
             const bCourse = norm(booking.courseCode);
+            const bDesc = norm(booking.courseDescription);
             const bClass = norm(booking.className);
             const bStatus = norm(booking.status);
             const bDate = norm(booking.bookingDate);
@@ -1929,8 +1942,11 @@
             for (const hb of histList) {
               if (!hb.linkId) continue;
               let sc = 0;
-              if (bClass && norm(hb.className) === bClass) sc += 100;
-              else if (bClass && hb.className && (norm(hb.className).includes(bClass) || bClass.includes(norm(hb.className)))) sc += 60;
+              const hClass = norm(hb.className);
+              const hDesc = norm(hb.courseDescription);
+              if (bClass && hClass === bClass) sc += 100;
+              else if (bClass && hClass && (hClass.includes(bClass) || bClass.includes(hClass))) sc += 60;
+              if (bDesc && hDesc && (hDesc === bDesc || hDesc.includes(bDesc) || bDesc.includes(hDesc))) sc += 30;
               if (bCourse && norm(hb.courseCode) === bCourse) sc += 50;
               if (bStatus && norm(hb.status) === bStatus) sc += 30;
               if (bDate && norm(hb.bookingDate) === bDate) sc += 25;
@@ -2009,8 +2025,15 @@
               }
             }
 
-            if (sess && sess.screen === "DETAIL" && det && det.menuIds) {
-              const { historyPopupId, bookingHistoryItemId, historyMenuBtn } = det.menuIds;
+            if (sess && sess.screen === "DETAIL") {
+              const parsedDetIds = (det && det.menuIds) || {};
+              const storedIds = sess.historyMenuIds || {};
+              const histMenuIds = {
+                historyPopupId: parsedDetIds.historyPopupId || storedIds.historyPopupId || SAP.DEFAULT_CONTROLS.historyPopupId,
+                bookingHistoryItemId: parsedDetIds.bookingHistoryItemId || storedIds.bookingHistoryItemId || SAP.DEFAULT_CONTROLS.bookingHistoryItemId,
+                historyMenuBtn: parsedDetIds.historyMenuBtn || storedIds.historyMenuBtn || SAP.DEFAULT_CONTROLS.historyMenuBtn,
+              };
+              const { historyPopupId, bookingHistoryItemId, historyMenuBtn } = histMenuIds;
               const hRes = await proxy({
                 url: sess.contextUrl,
                 method: "POST",
@@ -2095,7 +2118,7 @@
       SAP.applySapDeltaUpdates(phRes.body, regVdom);
       let ctl = SAP.parseRegistrationControls(phRes.body, true);
 
-      regSession = {
+      detailSession = {
         studentId: cleanId,
         regUrl: baseRegUrl,
         contextUrl,
@@ -2105,6 +2128,7 @@
         controls: ctl,
         popupOpen: false,
       };
+      regSession = detailSession;
 
       const cancelAnyPackagePopup = async (xmlBody) => {
         const hasPkg =
@@ -2119,13 +2143,20 @@
             cookie = SAP.mergeCookies(cookie, canRes.setCookie);
             SAP.applySapDeltaUpdates(canRes.body, regVdom);
             ctl = mergeRegControls(ctl, SAP.parseRegistrationControls(canRes.body));
-            regSession.cookie = cookie;
-            regSession.controls = ctl;
+            detailSession.cookie = cookie;
+            detailSession.controls = ctl;
           }
         }
       };
 
       const ensureRegistrationsTabVisible = async () => {
+        const hasRenderedRegTable = Boolean(
+          regVdom.querySelector('[data-hint*="ID_00010018:LIST_VIEW"]') ||
+          (ctl.registrationsTabPanelId &&
+            regVdom.querySelector(`[id="${CSS.escape(ctl.registrationsTabPanelId)}"]`) &&
+            !regVdom.querySelector(`[id="${CSS.escape(ctl.registrationsTabPanelId + "-cntwhl")}"].lsPanelStack--panel-collapsed`))
+        );
+        if (hasRenderedRegTable) return;
         const needsRegTab =
           ctl.panelStackId &&
           ctl.registrationsTabPanelId &&
@@ -2139,8 +2170,8 @@
             cookie = SAP.mergeCookies(cookie, tabRes.setCookie);
             SAP.applySapDeltaUpdates(tabRes.body, regVdom);
             ctl = mergeRegControls(ctl, SAP.parseRegistrationControls(tabRes.body));
-            regSession.cookie = cookie;
-            regSession.controls = ctl;
+            detailSession.cookie = cookie;
+            detailSession.controls = ctl;
           }
         }
       };
@@ -2215,6 +2246,9 @@
             bestRow = r;
           }
         });
+        if (!bestRow && openedViaModRegId && rows.length === 1 && !hasLevelConflict(booking.className, rows[0].className)) {
+          bestRow = rows[0];
+        }
         return bestRow;
       };
 
@@ -2240,8 +2274,8 @@
             cookie = SAP.mergeCookies(cookie, hRes.setCookie);
             SAP.applySapDeltaUpdates(hRes.body, regVdom);
             ctl = mergeRegControls(ctl, SAP.parseRegistrationControls(hRes.body));
-            regSession.cookie = cookie;
-            regSession.controls = ctl;
+            detailSession.cookie = cookie;
+            detailSession.controls = ctl;
             list = SAP.parseExistingRegistrationsList(regVdom);
             totalRows = Math.max(ctl.regRowCount || 0, list.rows.length);
             found = findMatchingRow(list.rows);
@@ -2260,8 +2294,8 @@
             cookie = SAP.mergeCookies(cookie, sRes.setCookie);
             SAP.applySapDeltaUpdates(sRes.body, regVdom);
             ctl = mergeRegControls(ctl, SAP.parseRegistrationControls(sRes.body));
-            regSession.cookie = cookie;
-            regSession.controls = ctl;
+            detailSession.cookie = cookie;
+            detailSession.controls = ctl;
             const nextList = SAP.parseExistingRegistrationsList(regVdom);
             const grew = nextList.rows.length > list.rows.length;
             list = nextList;
@@ -2274,8 +2308,9 @@
 
       let { list: regList, found: matchedRow } = await scanAndScrollForRow();
 
-      // If no matching row yet, switch Teaching Centre combo across matching/available centres
-      if (!matchedRow && booking && ctl.centreComboId) {
+      // If no matching row yet (and NOT opened directly via MODREGID, where changing centre overwrites the opened MODREGID screen!),
+      // switch Teaching Centre combo across matching/available centres.
+      if (!matchedRow && !openedViaModRegId && booking && ctl.centreComboId) {
         const bookingText = `${booking.className || ""} ${booking.courseCode || ""} ${booking.teachingCentre || ""}`.trim();
         const targetCentreKey = deduceCentreKeyFromClassOrBranch(bookingText, "");
         const primaryKey = targetCentreKey ? String(targetCentreKey).split("_")[0] : "";
@@ -2312,8 +2347,8 @@
             cookie = SAP.mergeCookies(cookie, cRes.setCookie);
             SAP.applySapDeltaUpdates(cRes.body, regVdom);
             ctl = mergeRegControls(ctl, SAP.parseRegistrationControls(cRes.body));
-            regSession.cookie = cookie;
-            regSession.controls = ctl;
+            detailSession.cookie = cookie;
+            detailSession.controls = ctl;
 
             await cancelAnyPackagePopup(cRes.body);
             await ensureRegistrationsTabVisible();
@@ -2351,7 +2386,7 @@
           if (rowRes.ok && rowRes.body) {
             cookie = SAP.mergeCookies(cookie, rowRes.setCookie);
             SAP.applySapDeltaUpdates(rowRes.body, regVdom);
-            regSession.cookie = cookie;
+            detailSession.cookie = cookie;
             regList = SAP.parseExistingRegistrationsList(regVdom);
             matchedRow = findMatchingRow(regList.rows) || matchedRow;
           }
@@ -2381,21 +2416,27 @@
         if (!details.courseDetails.end && matchedRow.endDate) details.courseDetails.end = matchedRow.endDate;
       }
       const hasPanelData = Boolean(
-        openedViaModRegId &&
         details &&
         ((details.courseDetails && (details.courseDetails.course || details.courseDetails.begin)) ||
-          (details.placementTest && (details.placementTest.date || details.placementTest.timeSlot)))
+          (details.placementTest && (details.placementTest.date || details.placementTest.timeSlot)) ||
+          (details.changeData && details.changeData.created && (details.changeData.created.date || details.changeData.created.user)) ||
+          (details.itemTotal && details.itemTotal.payableAmount) ||
+          (Array.isArray(details.services) && details.services.length > 0)) &&
+        (openedViaModRegId || matchedRow)
       );
       return {
         ok: true,
         foundInRegistrations: Boolean(matchedRow || hasPanelData),
+        viaModRegId: openedViaModRegId,
         matchedRow: matchedRow || null,
         registrations: regList.rows || [],
         details,
       };
     } finally {
-      await releaseRegistrationSession().catch(() => { });
+      if (regSession === detailSession) regSession = null;
+      await releaseGivenRegSession(detailSession).catch(() => { });
     }
+    });
   }
 
   Object.assign(global.SapService, {

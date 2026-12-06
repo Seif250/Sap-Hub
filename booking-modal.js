@@ -122,9 +122,9 @@
 
     const recentCancelledInfo = React.useMemo(() => {
       return current && current.bookings && SAPC.findRecentCancelledBookings
-        ? SAPC.findRecentCancelledBookings(current.bookings)
+        ? SAPC.findRecentCancelledBookings(current.bookings, studentId)
         : null;
-    }, [current && current.bookings]);
+    }, [current && current.bookings, studentId]);
 
     const detectDefaultCentreKey = () => {
       const tc = String((model && model.centre) || (profile && profile.teachingCentre) || "").toLowerCase();
@@ -1326,8 +1326,8 @@
               ${cartClasses.length === 0 && recentCancelledInfo && recentCancelledInfo.count > 0 && html`
                 <div className="px-3 py-1.5 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2 text-[11.5px] text-amber-950">
                   <div className="flex items-center gap-1.5 truncate">
-                    <${Icon} name="clock" size=${13} className="text-amber-600 shrink-0" />
-                    <span className="font-semibold">Cancelled reservation from history (${recentCancelledInfo.count}):</span>
+                    <${Icon} name="refresh" size=${13} className="text-amber-600 shrink-0" />
+                    <span className="font-semibold">24h Expired Reservation (${recentCancelledInfo.count}):</span>
                     <span className="truncate text-slate-700">${recentCancelledInfo.latestBatch.map((c) => fmtClass(c.className)).join(", ")}</span>
                   </div>
                   <button
@@ -1339,7 +1339,7 @@
                       openConfirmModal(cItems);
                     }}
                   >
-                    <${Icon} name="bolt" size=${11} />
+                    <${Icon} name="zap" size=${11} />
                     <span>Re-book ${recentCancelledInfo.count > 1 ? `All (${recentCancelledInfo.count})` : "Slot"}</span>
                   </button>
                 </div>

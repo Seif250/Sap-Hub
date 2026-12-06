@@ -722,6 +722,7 @@
       const det = SAP.parseStudentDetailScreen(vdom, d.body);
       sess.backToSearchBtn = (det.menuIds && det.menuIds.backToSearchBtn) || sess.backToSearchBtn;
       sess.registrationBtn = (det.menuIds && det.menuIds.registrationBtn) || sess.registrationBtn;
+      sess.historyMenuIds = det.menuIds || sess.historyMenuIds;
       sess.currentStudentId = studentId;
       sess.screen = "DETAIL";
 
@@ -1082,6 +1083,7 @@
                   const det2 = SAP.parseStudentDetailScreen(vdom, d2.body);
                   sess.backToSearchBtn = (det2.menuIds && det2.menuIds.backToSearchBtn) || sess.backToSearchBtn;
                   sess.registrationBtn = (det2.menuIds && det2.menuIds.registrationBtn) || sess.registrationBtn;
+                  sess.historyMenuIds = det2.menuIds || sess.historyMenuIds;
                   sess.currentStudentId = studentId;
                   sess.screen = "DETAIL";
                   const m2 = det2.menuIds || {};

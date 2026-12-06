@@ -1379,14 +1379,23 @@
     if (rowPositions.length > 0) {
       for (let i = 0; i < rowPositions.length; i++) {
         const start = rowPositions[i].index;
-        const end = i + 1 < rowPositions.length ? rowPositions[i + 1].index : decodedXml.indexOf('id="WD', start + 12000);
-        const chunk = decodedXml.slice(start, end > start ? end : start + 35000);
+        const tbodyEnd = decodedXml.indexOf("</tbody>", start);
+        const end =
+          i + 1 < rowPositions.length
+            ? rowPositions[i + 1].index
+            : tbodyEnd > start
+            ? tbodyEnd
+            : start + 45000;
+        const chunk = decodedXml.slice(start, end > start ? end : start + 45000);
 
         function getHint(field) {
-          const re = new RegExp('LIST_VIEW\\.' + field + '[^"]*"[^>]*>([\\s\\S]*?)<\\/(?:span|td|div|a)', 'i');
-          const m = chunk.match(re);
+          const stripPseudo = (html) =>
+            String(html || "").replace(/<span\b[^>]*pseudoHidden[^>]*>[\s\S]*?<\/span>/gi, "");
+          const reStrict = new RegExp('LIST_VIEW\\.' + field + '(?:\\.[0-9]+)?["}][^>]*>([\\s\\S]*?)<\\/(?:span|td|div|a)', 'i');
+          const reFallback = new RegExp('LIST_VIEW\\.' + field + '[^"]*"[^>]*>([\\s\\S]*?)<\\/(?:span|td|div|a)', 'i');
+          const m = chunk.match(reStrict) || chunk.match(reFallback);
           if (m && m[1]) {
-            const cleaned = cleanSapCellText(m[1].replace(/<[^>]+>/g, ""));
+            const cleaned = cleanSapCellText(stripPseudo(m[1]).replace(/<[^>]+>/g, ""));
             if (cleaned) return cleaned;
           }
           const inpRe = new RegExp('<input[^>]*LIST_VIEW\\.' + field + '[^>]*value="([^"]*)"', 'i');
