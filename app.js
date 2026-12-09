@@ -6,7 +6,7 @@
 (function (global) {
   const React = global.React;
   const { useState, useEffect, useMemo, useRef } = React;
-  const { html, Icon, egp, fmtDate, timeAgo, bookingDates, bookingStatusTone, isConsultation, deriveStudent, breakdown } = global.UIKit;
+  const { html, Icon, egp, fmtDate, timeAgo, bookingDates, bookingStatusTone, isConsultation, isWaitlistBooking, deriveStudent, breakdown } = global.UIKit;
   const KB = global.BCKnowledgeBase;
   const SAPC = global.SAPClient;
   const Svc = global.SapService;
@@ -20,6 +20,29 @@
 
   const Pill = ({ tone = "gray", children, icon }) =>
     html`<span className=${`pill pill-${tone}`}>${icon && html`<${Icon} name=${icon} size=${12} strokeWidth=${2.4} />`}${children}</span>`;
+
+  function parseBookingActionMs(b) {
+    if (!b) return 0;
+    const d = KB.parseFlexibleDate(b.bookingDate);
+    const dateMs = d ? d.getTime() : 0;
+    if (dateMs > 0) {
+      let timeMs = 0;
+      const t = String(b.bookingTime || "").trim();
+      const m = t.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?/i);
+      if (m) {
+        let hh = parseInt(m[1], 10);
+        const mm = parseInt(m[2], 10) || 0;
+        const ss = parseInt(m[3], 10) || 0;
+        const ap = (m[4] || "").toUpperCase();
+        if (ap === "PM" && hh < 12) hh += 12;
+        if (ap === "AM" && hh === 12) hh = 0;
+        timeMs = ((hh * 3600) + (mm * 60) + ss) * 1000;
+      }
+      return dateMs + timeMs;
+    }
+    const startFallback = KB.parseFlexibleDate(b.start || b.begin);
+    return startFallback ? startFallback.getTime() : 0;
+  }
 
   // ==========================================================================
   // Pricing hook — shared by Student Lookup
@@ -374,13 +397,8 @@
           </div>
           ${floating && onClose && html`<button type="button" className="btn btn-icon !h-6 !w-6" onClick=${onClose} title="Close"><${Icon} name="x" size=${13} /></button>`}
         </div>
-        ${prog.advisorNoteAr && html`
-          <div className="text-[11.5px] font-medium text-slate-800 leading-relaxed bg-amber-50/50 p-2 rounded-[6px] border border-amber-200/60" dir="rtl">
-            ${prog.advisorNoteAr}
-          </div>
-        `}
         ${prog.advisorNoteEn && html`
-          <div className="text-[11.5px] text-slate-600 leading-relaxed mt-1.5 select-text">
+          <div className="text-[11.5px] font-medium text-slate-700 leading-relaxed bg-slate-50/80 p-2 rounded-[6px] border border-slate-200/80 mt-1.5 select-text">
             <b>Advisor note:</b> ${prog.advisorNoteEn}
           </div>
         `}
@@ -455,13 +473,8 @@
           </span>
         </div>
 
-        ${prog.advisorNoteAr && html`
-          <div className="text-[11.5px] font-medium text-slate-800 leading-relaxed bg-amber-50/50 p-2 rounded-[6px] border border-amber-200/60" dir="rtl">
-            ${prog.advisorNoteAr}
-          </div>
-        `}
         ${prog.advisorNoteEn && html`
-          <div className="text-[11.5px] text-slate-600 leading-relaxed mt-1.5 select-text">
+          <div className="text-[11.5px] font-medium text-slate-700 leading-relaxed bg-slate-50/80 p-2 rounded-[6px] border border-slate-200/80 mt-1.5 select-text">
             <b>Advisor note:</b> ${prog.advisorNoteEn}
           </div>
         `}
@@ -471,6 +484,8 @@
 
     const ready = prog.isUpgradeReadyNow;
     const nextLvl = prog.recommendedBookingLevel || prog.recommendedLevelToBook;
+    const reqTerms = prog.requiredTerms || 4;
+    const db = prog.dualBandSummary || null;
     const chip = (label, state) => html`<span key=${label} className=${`px-2 py-0.5 rounded-[6px] text-[11px] font-semibold border ${
       state === "done" ? "bg-green-600 text-white border-green-700"
       : state === "summer" ? "bg-teal-600 text-white border-teal-700"
@@ -485,18 +500,51 @@
       <div className="flex items-center justify-between gap-2 mb-2">
         <div className="flex items-center gap-2 flex-wrap">
           <span className=${`pill font-bold !text-[11.5px] ${ready ? "pill-green" : prog.isUpgradeReadyAfterPrebooked ? "pill-amber" : "pill-blue"}`}>
-            ${ready ? `\u2728 UPGRADE READY \u2192 ${prog.nextLevel}` : `${prog.targetLevel} \u00B7 ${prog.totalEffectiveProjected}/4 Terms`}
+            ${ready ? `\u2728 UPGRADE READY \u2192 ${prog.nextLevel}` : `${db ? `${db.band} Progress` : prog.targetLevel} \u00B7 ${prog.totalEffectiveProjected}/${reqTerms} Terms`}
           </span>
+          ${prog.waitlistExcludedCount > 0 && html`
+            <span className="pill pill-purple !text-[10px] font-semibold" title="Waiting list registrations await a seat and do not count toward progression">
+              ${prog.waitlistExcludedCount} Waitlist (Not Counted)
+            </span>
+          `}
           ${pinned && html`<span className="pill pill-gray !text-[10px]">Pinned</span>`}
         </div>
         ${floating && onClose && html`<button type="button" className="btn btn-icon !h-6 !w-6" onClick=${onClose} title="Close"><${Icon} name="x" size=${13} /></button>`}
       </div>
 
-      <div className="flex items-center gap-1.5 flex-wrap mb-2.5">
-        <span className="muted text-[11px]">Terms in ${prog.targetLevel}:</span>
-        ${["T1", "T2", "T3", "T4"].map((t) => chip(t, prog.winterBooked.includes(t) ? "done" : prog.winterProjected.includes(t) ? "pre" : "none"))}
-        ${(prog.summerProjected || []).map((st) => chip(st, prog.summerBooked.includes(st) ? "summer" : "pre"))}
-      </div>
+      ${db ? html`
+        <div className="space-y-1.5 mb-2.5 bg-slate-50/80 border border-slate-200/80 rounded-[8px] p-2">
+          <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700">
+            <span>${db.band} Requirement: 4 ${db.part1.code} + 4 ${db.part2.code} = 8 Terms (→ ${db.nextBandLevel})</span>
+            <span className="text-blue-800">${db.totalProjected}/8</span>
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-[11px] font-bold text-slate-700 w-20">${db.part1.code} (${db.part1.countProjected}/4):</span>
+            ${["T1", "T2", "T3", "T4"].map((t) => chip(t, db.part1.winterBooked.includes(t) ? "done" : db.part1.winterProjected.includes(t) ? "pre" : "none"))}
+          </div>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-[11px] font-bold text-slate-700 w-20">${db.part2.code} (${db.part2.countProjected}/4):</span>
+            ${["T1", "T2", "T3", "T4"].map((t) => chip(t, db.part2.winterBooked.includes(t) ? "done" : db.part2.winterProjected.includes(t) ? "pre" : "none"))}
+          </div>
+          ${(prog.summerProjected && prog.summerProjected.length > 0) && html`
+            <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-slate-200/60">
+              <span className="text-[11px] font-bold text-teal-800 w-20">Summer (+${db.summerMakeupProjected}):</span>
+              ${prog.summerProjected.map((st) => chip(st, prog.summerBooked.includes(st) ? "summer" : "pre"))}
+            </div>
+          `}
+          ${db.summerCanCompensate && html`
+            <div className="text-[10.5px] text-teal-800 font-medium">
+              ☀️ Missing terms (${db.remainingTotal} remaining) can be made up in the Summer Course.
+            </div>
+          `}
+        </div>
+      ` : html`
+        <div className="flex items-center gap-1.5 flex-wrap mb-2.5">
+          <span className="muted text-[11px]">Terms in ${prog.targetLevel}:</span>
+          ${["T1", "T2", "T3", "T4"].map((t) => chip(t, prog.winterBooked.includes(t) ? "done" : prog.winterProjected.includes(t) ? "pre" : "none"))}
+          ${(prog.summerProjected || []).map((st) => chip(st, prog.summerBooked.includes(st) ? "summer" : "pre"))}
+        </div>
+      `}
 
       <div className="rounded-[8px] p-2.5 bg-slate-50 border flex items-center justify-between gap-2 mb-2" style=${{ borderColor: ready ? "#bbf7d0" : "#dbeafe" }}>
         <div className="flex items-center gap-2">
@@ -509,13 +557,8 @@
         <span className="pill pill-green !text-[10.5px] font-bold">Recommended</span>
       </div>
 
-      ${prog.advisorNoteAr && html`
-        <div className="text-[11.5px] font-medium text-slate-800 leading-relaxed bg-amber-50/50 p-2 rounded-[6px] border border-amber-200/60" dir="rtl">
-          ${prog.advisorNoteAr}
-        </div>
-      `}
       ${prog.advisorNoteEn && html`
-        <div className="text-[11.5px] text-slate-600 leading-relaxed mt-1.5 select-text">
+        <div className="text-[11.5px] font-medium text-slate-700 leading-relaxed bg-slate-50/80 p-2 rounded-[6px] border border-slate-200/80 mt-1.5 select-text">
           <b>Advisor note:</b> ${prog.advisorNoteEn}
         </div>
       `}
@@ -525,9 +568,18 @@
 
   function AccountBalanceCard({ balance, floating, pinned, refreshing, onRefresh, onClose }) {
     const bal = balance || {};
-    const payments = Array.isArray(bal.payments) ? bal.payments : [];
-    const openItems = Array.isArray(bal.openItems) ? bal.openItems : [];
-    const lineItems = Array.isArray(bal.lineItems) ? bal.lineItems : [];
+    const payments = useMemo(() => {
+      const list = Array.isArray(bal.payments) ? [...bal.payments] : [];
+      return list.sort((a, b) => (b.dateNum || 0) - (a.dateNum || 0) || String(b.docNo || "").localeCompare(String(a.docNo || "")));
+    }, [bal.payments]);
+    const openItems = useMemo(() => {
+      const list = Array.isArray(bal.openItems) ? [...bal.openItems] : [];
+      return list.sort((a, b) => (KB.parseFlexibleDate(b.dueDate || b.docDate)?.getTime() || 0) - (KB.parseFlexibleDate(a.dueDate || a.docDate)?.getTime() || 0));
+    }, [bal.openItems]);
+    const lineItems = useMemo(() => {
+      const list = Array.isArray(bal.lineItems) ? [...bal.lineItems] : [];
+      return list.sort((a, b) => (KB.parseFlexibleDate(b.docDate || b.postingDate || b.dueDate)?.getTime() || 0) - (KB.parseFlexibleDate(a.docDate || a.postingDate || a.dueDate)?.getTime() || 0));
+    }, [bal.lineItems]);
     const [viewMode, setViewMode] = useState("payments"); // 'payments' | 'ledger'
     const [copiedDoc, setCopiedDoc] = useState(null);
 
@@ -940,7 +992,7 @@
                       <span className="pill pill-green font-bold !text-[10px] !py-0.5">Direct Placement (No PT)</span>
                     </div>
                     <div className="text-[11.5px] text-emerald-800 font-medium mt-0.5">
-                      التحاق مباشر للأطفال حسب السن — بدون امتحان تحديد مستوى
+                      Direct age-based placement — no Placement Test required
                     </div>
                   </div>
                 ` : m.hasPrebookedPT ? html`
@@ -950,7 +1002,7 @@
                       <span className="pill pill-amber font-bold !text-[10px] !py-0.5">Unpaid (200 EGP)</span>
                     </div>
                     <div className="text-[11.5px] text-amber-800 font-medium mt-0.5">
-                      عاوزة تتدفع (200 EGP) — الليفل هيتحدد بعد الدفع واجتياز الاختبار
+                      Payment required (200 EGP) — level will be assigned after payment & test completion
                     </div>
                   </div>
                 ` : !m.level ? html`
@@ -963,7 +1015,7 @@
                     </div>
                     ${m.analysis && m.analysis.hasCompletedPTWithoutLevel && html`
                       <div className="text-[11.5px] text-amber-800 font-medium mt-0.5">
-                        الامتحان مكتمل في SAP لكن مفيش أي ليفل متسجل في الـ Notes أو الـ Profile
+                        Consultation completed in SAP, but no level is recorded in Notes or Profile
                       </div>
                     `}
                   </div>
@@ -1002,10 +1054,17 @@
                         <span>${prog.isUpgradeReadyNow
                           ? `\u2191 Book Next: ${prog.recommendedBookingLevel || prog.nextLevel}`
                           : prog.isUpgradeReadyAfterPrebooked
-                          ? `${prog.totalEffectiveProjected}/4 Terms (\u2192 ${prog.nextLevel})`
+                          ? `${prog.totalEffectiveProjected}/${prog.requiredTerms || 4} Terms (\u2192 ${prog.nextLevel})`
+                          : prog.dualBandSummary
+                          ? `${prog.totalEffectiveProjected}/8 Terms (${prog.dualBandSummary.part1.code}: ${prog.dualBandSummary.part1.countProjected}/4 · ${prog.dualBandSummary.part2.code}: ${prog.dualBandSummary.part2.countProjected}/4)`
                           : `${prog.totalEffectiveProjected}/4 Terms`}</span>
                         <${Icon} name="chevDown" size=${11} />
                       </button>
+                    `}
+                    ${m.needsNewPTDueToInactivity && html`
+                      <span className="pill pill-red font-bold !text-[10px] !py-0.5" title=${m.pt.detail}>
+                        Expired (6M+ Gap) · New PT Required
+                      </span>
                     `}
                     ${prog && m.isAdult && prog.isAdultBeginner && prog.isUpgradeReadyNow && html`
                       <button
@@ -1116,7 +1175,7 @@
                       ${m.prebookedPT.appointmentTimeSlot && html`<span className="text-blue-800">· 🕒 ${(SAPC.formatClassTime12h || ((x) => x))(m.prebookedPT.appointmentTimeSlot)}</span>`}
                     </span>
                   ` : " "}
-                  امتحان تحديد المستوى محجوز وبانتظار الدفع (200 EGP) — المستوى هيتحدد بعد الدفع واجتياز الاختبار.
+                  Placement Test is prebooked and awaiting payment (200 EGP) — level will be assigned after payment and completing the test.
                 </span>
               </div>
               <span className="pill pill-amber shrink-0 font-bold">Unpaid · Awaiting Payment (200 EGP)</span>
@@ -1128,6 +1187,17 @@
                 <span><b>Placement result: No Level (did not pass):</b> recorded in SAP notes. Direct booking is blocked; student must rebook the placement test (200 EGP).</span>
               </div>
               <span className="pill pill-red shrink-0">Retest required</span>
+            </div>
+          ` : m.needsNewPTDueToInactivity ? html`
+            <div className="mt-2 p-2.5 rounded-[8px] flex items-center justify-between gap-2 flex-wrap text-[12px] border" style=${{ background: "var(--red-50)", borderColor: "#fecaca", color: "#991b1b" }}>
+              <div className="flex items-center gap-2">
+                <${Icon} name="alert" size=${16} className="text-red-600 shrink-0" />
+                <span>
+                  <b>New Placement Test Required (6+ Months Since Last Attendance):</b>{" "}
+                  Last attended course (${(m.lastAttendedCourse && (m.lastAttendedCourse.courseDescription || m.lastAttendedCourse.className || m.lastAttendedCourse.courseCode)) || "Course"}) ended on <b>${fmtDate(m.lastAttendedEndDate)}</b> (${m.monthsSinceLastCourseEnd} month${m.monthsSinceLastCourseEnd === 1 ? "" : "s"} ago). Because 6 months or more have passed, a new Placement Test (200 EGP) is required before enrolling.
+                </span>
+              </div>
+              <span className="pill pill-red shrink-0 font-bold">New PT Required (200 EGP)</span>
             </div>
           ` : null}
           ${m.balance && m.balance.isCredit && html`
@@ -1255,7 +1325,7 @@
   const { Toggle, PricingPanel, PricingScreen, PageTitle, MappingScreen, SettingsModal, RegistrationDetailsModal } = global.AppScreens;
   // Booking history
   // ==========================================================================
-  function BookingHistory({ bookings, error, progression, rebookableInfo, onRebook, onInspectBooking, maxHeight = 400 }) {
+  function BookingHistory({ bookings, error, progression, rebookableInfo, seatCheckMap = {}, onCheckSeats, onBookAvailableSeat, onRebook, onInspectBooking, maxHeight = 400 }) {
     const counts = {
       all: bookings.length,
       courses: bookings.filter((b) => !isConsultation(b)).length,
@@ -1263,7 +1333,7 @@
     };
     const defaultFilter = counts.courses > 0 ? "courses" : counts.pt > 0 ? "all" : "courses";
     const [filter, setFilter] = useState(defaultFilter);
-    const [sort, setSort] = useState({ key: "bookingDate", dir: -1 });
+    const [sort, setSort] = useState({ key: "start", dir: -1 });
 
     useEffect(() => {
       if (counts.courses === 0 && counts.pt > 0 && filter === "courses") {
@@ -1275,34 +1345,14 @@
     const rows = useMemo(() => {
       const rawFiltered = bookings
         .filter((b) => (filter === "all" ? true : filter === "courses" ? !isConsultation(b) : isConsultation(b)))
-        .map((b) => ({ ...b, ...bookingDates(b) }));
-
-      // Group active sibling bundle rows that share the same session when SAP omits bookingDate on one row (e.g. Beg D T7)
-      let fallbackActiveBatchDateMs = 0;
-      rawFiltered.forEach((r) => {
-        if (!isConsultation(r) && /(?:booked|prebook|reserv)/i.test(r.status || "") && !/cancel/i.test(r.status || "")) {
-          const ms = KB.parseFlexibleDate(r.bookingDate)?.getTime() || 0;
-          if (ms > fallbackActiveBatchDateMs) fallbackActiveBatchDateMs = ms;
-        }
-      });
-
-      const studySeqRank = (r) => {
-        const desc = `${r.courseCode || ""} ${r.courseDescription || ""} ${r.className || ""} ${r.session || ""}`;
-        const isBce = /\bBCE\b|British\s+Council\s+English/i.test(desc);
-        const termM = desc.match(/\b(?:Term\s*|T)(\d{1,2})\b/i);
-        const termNum = termM ? parseInt(termM[1], 10) : 99;
-        const begM = desc.match(/\bBeg(?:inner)?\s*([A-E])\b/i);
-        const begNum = begM ? begM[1].toUpperCase().charCodeAt(0) - 64 : (isBce ? 50 : 20);
-        const startMs = KB.parseFlexibleDate(r.start)?.getTime() || 0;
-        return { group: isBce ? 2 : 1, termNum, begNum, startMs };
-      };
+        .map((b, idx) => ({ ...b, ...bookingDates(b), _origIdx: idx }));
 
       const val = (r) => {
+        if (sort.key === "start") {
+          return KB.parseFlexibleDate(r.start)?.getTime() || parseBookingActionMs(r);
+        }
         if (sort.key === "bookingDate") {
-          const directMs = KB.parseFlexibleDate(r.bookingDate)?.getTime() || 0;
-          if (directMs > 0) return directMs;
-          const isActiveCourse = !isConsultation(r) && /(?:booked|prebook|reserv)/i.test(r.status || "") && !/cancel/i.test(r.status || "");
-          return isActiveCourse ? fallbackActiveBatchDateMs : 0;
+          return parseBookingActionMs(r);
         }
         return /date|start|end/i.test(sort.key)
           ? (KB.parseFlexibleDate(r[sort.key])?.getTime() || 0)
@@ -1315,14 +1365,10 @@
         const vA = val(a);
         const vB = val(b);
         if (vA !== vB) return (vA > vB ? 1 : -1) * sort.dir;
-        // Same booking batch date -> sort in natural chronological study order (Beg A T4 -> Beg B T5 -> Beg C T6 -> Beg D T7 -> BCE Jun -> BCE Aug)!
-        const sA = studySeqRank(a);
-        const sB = studySeqRank(b);
-        if (sA.group !== sB.group) return sA.group - sB.group;
-        if (sA.termNum !== sB.termNum) return sA.termNum - sB.termNum;
-        if (sA.begNum !== sB.begNum) return sA.begNum - sB.begNum;
-        if (sA.startMs !== sB.startMs) return sA.startMs - sB.startMs;
-        return 0;
+        const actA = parseBookingActionMs(a);
+        const actB = parseBookingActionMs(b);
+        if (actA !== actB) return (actA > actB ? 1 : -1) * sort.dir;
+        return sort.dir === -1 ? (a._origIdx - b._origIdx) : (b._origIdx - a._origIdx);
       });
     }, [bookings, filter, sort]);
     const th = (key, label) => html`<th onClick=${() => setSort((s) => ({ key, dir: s.key === key ? -s.dir : -1 }))}>
@@ -1332,16 +1378,52 @@
       ${progression && progression.yearSummaries && progression.yearSummaries.length > 0 && html`
         <${CollapsibleSection}
           id="progression-summary"
-          title=${`Academic Year & Term Progression (${progression.targetLevel})`}
+          title=${progression.dualBandSummary
+            ? `Academic Year & ${progression.dualBandSummary.band} 8-Term Progression (${progression.dualBandSummary.totalProjected}/8 Terms)`
+            : `Academic Year & Term Progression (${progression.targetLevel})`}
           icon="cap"
-          badge=${html`<span className="pill pill-blue !text-[11px]">Academic Year: 1 Sep → End of Summer</span>`}
+          badge=${html`
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="pill pill-blue !text-[11px]">Academic Year: 1 Sep → End of Summer</span>
+              ${progression.waitlistExcludedCount > 0 && html`
+                <span className="pill pill-purple !text-[10.5px] font-semibold">Waitlist (${progression.waitlistExcludedCount}) Not Counted</span>
+              `}
+            </div>
+          `}
           defaultOpen=${true}
         >
+          ${progression.dualBandSummary && html`
+            <div className="mb-2.5 p-2.5 rounded-[8px] border border-blue-200 bg-blue-50/50 flex items-center justify-between gap-3 flex-wrap text-[11.5px]">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-[#092b57]">
+                  ${progression.dualBandSummary.band} → ${progression.dualBandSummary.nextBandLevel} Requirement: 8 Terms (4 in ${progression.dualBandSummary.part1.code} + 4 in ${progression.dualBandSummary.part2.code})
+                </span>
+                <span className="pill pill-blue !text-[10.5px] font-bold">
+                  ${progression.dualBandSummary.part1.code}: ${progression.dualBandSummary.part1.countProjected}/4
+                </span>
+                <span className="pill pill-blue !text-[10.5px] font-bold">
+                  ${progression.dualBandSummary.part2.code}: ${progression.dualBandSummary.part2.countProjected}/4
+                </span>
+                ${progression.dualBandSummary.summerMakeupProjected > 0 && html`
+                  <span className="pill pill-green !text-[10.5px] font-bold">
+                    Summer Makeup: +${progression.dualBandSummary.summerMakeupProjected}
+                  </span>
+                `}
+              </div>
+              ${progression.dualBandSummary.remainingTotal > 0 && html`
+                <span className="text-teal-800 font-semibold">
+                  ${progression.dualBandSummary.remainingTotal} term${progression.dualBandSummary.remainingTotal === 1 ? "" : "s"} remaining (can be made up in Summer Course)
+                </span>
+              `}
+            </div>
+          `}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[12px]">
             ${progression.yearSummaries.map((ys) => html`
               <div key=${ys.academicYear} className="p-2.5 rounded-[8px] border bg-slate-50/70 flex flex-col gap-1.5" style=${{ borderColor: "var(--line)" }}>
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-800">Academic Year ${ys.academicYear}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-slate-800">
+                    Academic Year ${ys.academicYear}${ys.subLevelLabel ? ` (${ys.subLevelLabel})` : ""}
+                  </span>
                   <span className="pill pill-gray !text-[10.5px]">${ys.bookedCount} Confirmed Term${ys.bookedCount === 1 ? "" : "s"}</span>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap text-[11.5px]">
@@ -1381,14 +1463,21 @@
               <tbody>${rows.map((r, i) => {
                 const fmt12 = SAPC.formatClassTime12h || ((x) => x);
                 const isCan = /(?:booking\s*)?cancel/i.test(r.status || "");
+                const isWL = Boolean(isWaitlistBooking(r) && !isCan);
+                const isCons = isConsultation(r);
                 const rowRebookKey = SAPC.getBookingRebookKey ? SAPC.getBookingRebookKey(r) : "";
-                const showRebookBtn = Boolean(isCan && !isConsultation(r) && rowRebookKey && rebookKeys.has(rowRebookKey));
+                const showRebookBtn = Boolean(isCan && !isCons && rowRebookKey && rebookKeys.has(rowRebookKey));
                 const isNew = Boolean(r.isNewlyBooked || r._isNew);
+                const seatState = seatCheckMap[rowRebookKey] || null;
+                const seatRes = seatState && seatState.result;
+                const seatLoading = Boolean(seatState && seatState.loading);
+                const showSeatCheckBtn = Boolean(!isCons && onCheckSeats && isWL);
+                const bookingTypeLabel = r.bookingType && r.bookingType !== "—" ? r.bookingType : "";
                 return html`<tr key=${i}
                   onClick=${() => onInspectBooking && onInspectBooking(r)}
                   className="cursor-pointer hover:bg-blue-50/45 transition-colors"
                   title="Click row to open SAP Registration details (Begin, End, Canc.Date, Created/Changed, Fees)"
-                  style=${isNew ? { backgroundColor: "rgba(16, 185, 129, 0.08)", borderLeft: "3.5px solid #10b981" } : null}>
+                  style=${isNew ? { backgroundColor: "rgba(16, 185, 129, 0.08)", borderLeft: "3.5px solid #10b981" } : isWL ? { backgroundColor: "rgba(147, 51, 234, 0.03)" } : null}>
                 <td>
                   <div className="flex items-center gap-2 flex-wrap">
                     <div className="font-medium">${fmt12(r.courseDescription || r.courseCode)}</div>
@@ -1397,7 +1486,10 @@
                   </div>
                   <div className="muted text-[11px]">${r.courseCode}${r.className && r.className !== r.courseDescription ? ` · ${fmt12(r.className)}` : ""}</div>
                 </td>
-                <td className="num whitespace-nowrap">${r.bookingDate ? fmtDate(r.bookingDate) : "—"}</td>
+                <td className="num whitespace-nowrap">
+                  <div>${r.bookingDate ? fmtDate(r.bookingDate) : "—"}</div>
+                  ${r.bookingTime && html`<div className="text-[10px] muted font-mono">${r.bookingTime}</div>`}
+                </td>
                 <td className="num whitespace-nowrap font-medium">
                   <div>${r.start ? fmtDate(r.start) : "—"}</div>
                   ${r.appointmentTimeSlot && html`<div className="text-[10.5px] font-mono font-semibold text-blue-700">${fmt12(r.appointmentTimeSlot)}</div>`}
@@ -1407,19 +1499,70 @@
                 </td>
                 <td className="num whitespace-nowrap">${r.end ? fmtDate(r.end) : "—"}</td>
                 <td>
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <${Pill} tone=${bookingStatusTone(r.status)}>${r.status || "—"}</${Pill}>
-                    ${isConsultation(r) && /prebook|reserv/i.test(r.status || "") && !/cancel/i.test(r.status || "") && html`
-                      <span className="pill pill-amber !text-[9.5px] !py-0 font-bold" title="امتحان تحديد المستوى غير مسدد — يلزم الدفع لحضور الاختبار">
-                        Unpaid (200 EGP) · عاوزه تتدفع
-                      </span>
+                  <div className="flex flex-col items-start gap-0.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      ${isWL ? html`
+                        <${Pill} tone="purple" icon="clock">Waitlist</${Pill}>
+                      ` : html`
+                        <${Pill} tone=${bookingStatusTone(r.status, r.bookingType)}>${r.status || "—"}</${Pill}>
+                      `}
+                      ${isCons && /prebook|reserv/i.test(r.status || "") && !isCan && html`
+                        <span className="pill pill-amber !text-[9.5px] !py-0 font-bold" title="Placement Test unpaid — payment required to attend">
+                          Unpaid (200 EGP)
+                        </span>
+                      `}
+                      ${isNew && html`<span className="text-[11px] font-bold text-emerald-700">✓ Done</span>`}
+                    </div>
+                    ${bookingTypeLabel && !isWL && !isCons && html`
+                      <div className="text-[10.5px] text-slate-500 font-medium leading-tight pl-0.5">${bookingTypeLabel}</div>
                     `}
-                    ${isNew && html`<span className="text-[11px] font-bold text-emerald-700">✓ Done</span>`}
+                    ${seatRes && html`
+                      <div className="flex items-center gap-1 flex-wrap text-[10.5px]">
+                        ${seatRes.available ? html`
+                          <span className="pill pill-green !text-[10px] !py-0 font-bold">
+                            ✓ ${seatRes.remainingSeats} seat${seatRes.remainingSeats === 1 ? "" : "s"} available${seatRes.maxCapacity ? ` (of ${seatRes.maxCapacity})` : ""}
+                          </span>
+                          ${onBookAvailableSeat && seatRes.matchedClass && html`
+                            <button
+                              type="button"
+                              className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold cursor-pointer"
+                              onClick=${(e) => { e.stopPropagation(); onBookAvailableSeat(seatRes.matchedClass); }}
+                              title="Book this available slot now"
+                            >
+                              Book Now
+                            </button>
+                          `}
+                        ` : seatRes.status === "full" ? html`
+                          <span className="pill pill-red !text-[10px] !py-0 font-semibold">
+                            Full (0 seats available)${seatRes.alternatives && seatRes.alternatives.length > 0 ? ` · ${seatRes.alternatives.length} alternative${seatRes.alternatives.length === 1 ? "" : "s"}` : ""}
+                          </span>
+                        ` : seatRes.status === "ended" ? html`
+                          <span className="pill pill-gray !text-[10px] !py-0">Class Ended</span>
+                        ` : html`
+                          <span className="pill pill-gray !text-[10px] !py-0">Not Open for Booking</span>
+                        `}
+                      </div>
+                    `}
+                    ${seatState && seatState.error && html`
+                      <span className="text-[10px] text-red-600">${seatState.error}</span>
+                    `}
                   </div>
                 </td>
                 <td className="whitespace-nowrap">${(r.teachingCentre || "—").replace(/\s*Teaching Centre/i, "")}</td>
                 <td className="text-right whitespace-nowrap">
                   <div className="flex items-center justify-end gap-1.5">
+                    ${showSeatCheckBtn && html`
+                      <button
+                        type="button"
+                        disabled=${seatLoading}
+                        className=${`btn !h-6 !px-2 text-[11px] font-semibold flex items-center gap-1 ${isWL ? "!bg-purple-50 hover:!bg-purple-100 !text-purple-800 !border-purple-300" : "text-slate-600 hover:text-blue-700"}`}
+                        onClick=${(e) => { e.stopPropagation(); onCheckSeats(r); }}
+                        title="Check live seat availability in SAP for this class"
+                      >
+                        <${Icon} name=${seatLoading ? "refresh" : "users"} size=${11} className=${seatLoading ? "animate-spin" : ""} />
+                        <span>${seatLoading ? "Checking…" : seatRes ? "Refresh Seats" : "Check Seats"}</span>
+                      </button>
+                    `}
                     ${showRebookBtn && html`
                       <button
                         type="button"
@@ -1449,16 +1592,33 @@
   }
 
   function RecentBookings({ bookings, onViewAll }) {
-    const recent = bookings.filter((b) => !isConsultation(b)).slice(0, 3);
+    const recent = useMemo(() => {
+      return bookings
+        .filter((b) => !isConsultation(b))
+        .map((b, idx) => ({ ...b, ...bookingDates(b), _origIdx: idx }))
+        .sort((a, b) => {
+          const sDiff = (KB.parseFlexibleDate(b.start)?.getTime() || 0) - (KB.parseFlexibleDate(a.start)?.getTime() || 0);
+          if (sDiff !== 0) return sDiff;
+          return (parseBookingActionMs(b) - parseBookingActionMs(a)) || (a._origIdx - b._origIdx);
+        })
+        .slice(0, 3);
+    }, [bookings]);
     const fmt12 = SAPC.formatClassTime12h || ((x) => x);
     return html`<div className="card p-3 flex flex-col">
       <div className="flex items-center justify-between mb-2"><div className="font-semibold flex items-center gap-2"><${Icon} name="calendar" className="muted" />Recent bookings</div>
         <span className="muted text-[11.5px]">${bookings.length} total</span></div>
       <div className="flex-1 space-y-1.5">
         ${recent.length === 0 && html`<div className="muted text-[12px] py-3 text-center">No course bookings yet.</div>`}
-        ${recent.map((b, i) => { const d = bookingDates(b); return html`<div key=${i} className="flex items-center justify-between gap-2 py-1.5 border-b last:border-0" style=${{ borderColor: "#f0f2f6" }}>
+        ${recent.map((b, i) => {
+          const d = bookingDates(b);
+          const isCan = /(?:booking\s*)?cancel/i.test(b.status || "");
+          const isWL = Boolean(isWaitlistBooking(b) && !isCan);
+          return html`<div key=${i} className="flex items-center justify-between gap-2 py-1.5 border-b last:border-0" style=${{ borderColor: "#f0f2f6" }}>
           <div className="min-w-0"><div className="font-medium truncate">${fmt12(b.courseDescription || b.courseCode)}</div><div className="muted text-[11px] truncate">${d.sessionName || fmtDate(b.bookingDate)}</div></div>
-          <${Pill} tone=${bookingStatusTone(b.status)}>${b.status}</${Pill}></div>`; })}
+          ${isWL
+            ? html`<${Pill} tone="purple" icon="clock">Waitlist</${Pill}>`
+            : html`<${Pill} tone=${bookingStatusTone(b.status, b.bookingType)}>${b.status}</${Pill}>`}</div>`;
+        })}
       </div>
       <button className="btn w-full justify-center mt-2" onClick=${onViewAll}>View full history<${Icon} name="chevRight" size=${14} /></button>
     </div>`;
@@ -1558,7 +1718,7 @@
   // Student Lookup screen
   // ==========================================================================
   function LookupScreen({ ctx }) {
-    const { query, setQuery, runSearch, clear, loading, step, error, setError, results, current, pick, recentStudents, model, pricing, rebookableInfo, inputRef, cache, openSettings, bookingOpen, onToggleBooking, onRebookCancelled, onInspectBooking, onRefreshBalance, balanceRefreshing, setPage, studentTab, setStudentTab } = ctx;
+    const { query, setQuery, runSearch, clear, loading, step, error, setError, results, current, pick, recentStudents, model, pricing, rebookableInfo, seatCheckMap, onCheckSeats, onBookAvailableSeat, inputRef, cache, openSettings, bookingOpen, onToggleBooking, onRebookCancelled, onInspectBooking, onRefreshBalance, balanceRefreshing, setPage, studentTab, setStudentTab } = ctx;
     const tab = studentTab || "history";
     const setTab = setStudentTab || (() => {});
     useEffect(() => { setTab("history"); }, [current && current.profile && current.profile.studentId]);
@@ -1629,7 +1789,7 @@
             html`<button key=${k} className=${`tab ${tab === k ? "active" : ""}`} onClick=${() => setTab(k)}><${Icon} name=${ic} size=${14} />${l}</button>`)}
         </div>
         <div>
-          ${tab === "history" && html`<${BookingHistory} bookings=${current.bookings} error=${current.historyError} progression=${model.progression} rebookableInfo=${rebookableInfo} onRebook=${onRebookCancelled} onInspectBooking=${onInspectBooking} />`}
+          ${tab === "history" && html`<${BookingHistory} bookings=${current.bookings} error=${current.historyError} progression=${model.progression} rebookableInfo=${rebookableInfo} seatCheckMap=${seatCheckMap} onCheckSeats=${onCheckSeats} onBookAvailableSeat=${onBookAvailableSeat} onRebook=${onRebookCancelled} onInspectBooking=${onInspectBooking} />`}
           ${tab === "notes" && html`<${NotesPanel} profile=${current.profile} progression=${model.progression} model=${model} onRefreshBalance=${onRefreshBalance} balanceRefreshing=${balanceRefreshing} />`}
           ${tab === "pricing" && html`<div className="grid grid-cols-[260px_1fr] gap-3">
               <${RecentBookings} bookings=${current.bookings} onViewAll=${() => setTab("history")} />
@@ -1667,14 +1827,22 @@
       copyText("all", items.join("\n\n---\n\n"));
     };
 
-    const filteredNotes = structuredNotes.filter((n) => {
-      if (!noteQuery) return true;
-      const q = noteQuery.toLowerCase();
-      return `${n.type || ""} ${n.title || ""} ${n.text || ""} ${n.createdBy || ""}`.toLowerCase().includes(q);
-    });
+    const filteredNotes = structuredNotes
+      .map((n, idx) => ({ ...n, _origIdx: idx }))
+      .filter((n) => {
+        if (!noteQuery) return true;
+        const q = noteQuery.toLowerCase();
+        return `${n.type || ""} ${n.title || ""} ${n.text || ""} ${n.createdBy || ""}`.toLowerCase().includes(q);
+      })
+      .sort((a, b) => {
+        const msA = KB.parseFlexibleDate(a.createdOn)?.getTime() || 0;
+        const msB = KB.parseFlexibleDate(b.createdOn)?.getTime() || 0;
+        if (msB !== msA) return msB - msA;
+        return a._origIdx - b._origIdx;
+      });
 
     return html`<div className="space-y-3">
-      ${progression && (progression.advisorNoteEn || progression.advisorNoteAr) && html`
+      ${progression && progression.advisorNoteEn && html`
         <${CollapsibleSection}
           id="progression-note"
           title="Smart Advisor Note — Progression & Next Booking"
@@ -1686,7 +1854,7 @@
           ` : null}
           actions=${html`
             <button type="button" className="btn !h-6 !px-2 text-[11px] flex items-center gap-1"
-              onClick=${() => copyText("advisor", [progression.advisorNoteEn, progression.advisorNoteAr].filter(Boolean).join("\n\n"))}
+              onClick=${() => copyText("advisor", progression.advisorNoteEn)}
               title="Copy advisor progression note">
               <${Icon} name=${copiedNote === "advisor" ? "check" : "copy"} size=${12} />
               <span>${copiedNote === "advisor" ? "Copied \u2713" : "Copy Note"}</span>
@@ -1695,16 +1863,9 @@
           defaultOpen=${true}
         >
           <div className="space-y-2 text-[12.5px]">
-            ${progression.advisorNoteAr && html`
-              <div className="font-semibold text-slate-900 leading-relaxed p-2.5 rounded-[8px] bg-amber-50/70 border border-amber-200" dir="rtl">
-                ${progression.advisorNoteAr}
-              </div>
-            `}
-            ${progression.advisorNoteEn && html`
-              <div className="text-slate-800 leading-relaxed p-2 rounded-[8px] bg-slate-50 border border-slate-200 select-text">
-                <b>Advisor note:</b> ${progression.advisorNoteEn}
-              </div>
-            `}
+            <div className="text-slate-800 leading-relaxed p-2.5 rounded-[8px] bg-slate-50 border border-slate-200 select-text">
+              <b>Advisor note:</b> ${progression.advisorNoteEn}
+            </div>
           </div>
         </${CollapsibleSection}>
       `}
@@ -1715,7 +1876,7 @@
             <${Icon} name="alert" size=${17} className="text-amber-600 shrink-0" />
             <span>
               <b>Placement test prebooked (${(model.prebookedPT && (model.prebookedPT.courseDescription || model.prebookedPT.className)) || "Online/Phone Consultation"}):</b>
-              {" "}امتحان تحديد المستوى محجوز وبانتظار الدفع (200 EGP) — المستوى هيتحدد بعد الدفع واجتياز الاختبار.
+              {" "}Placement Test is prebooked and awaiting payment (200 EGP) — level will be assigned after payment and test completion.
             </span>
           </div>
           <span className="pill pill-amber shrink-0 font-bold">Unpaid · Awaiting Payment (200 EGP)</span>
@@ -1734,7 +1895,7 @@
             <${Icon} name="alert" size=${17} className="text-amber-600 shrink-0" />
             <span>
               <b>Consultation Completed — No Level Recorded in SAP:</b>{" "}
-              الامتحان مكتمل (Completed with Success) في SAP، لكن مفيش أي ليفل متسجل في الـ Notes أو الـ Recommended Academic Level.
+              Consultation is marked Completed with Success in SAP, but no level is recorded in Notes or Recommended Academic Level.
             </span>
           </div>
           <span className="pill pill-amber shrink-0 font-bold">No Level Recorded</span>
@@ -1967,6 +2128,7 @@
     const [studentTab, setStudentTab] = useState("history");
     const [selectedBookingDetail, setSelectedBookingDetail] = useState(null);
     const [regDetailsCache, setRegDetailsCache] = useState({});
+    const [seatCheckMap, setSeatCheckMap] = useState({});
     const [balanceRefreshing, setBalanceRefreshing] = useState(false);
     const [toast, setToast] = useState(null);
     const inputRef = useRef(null);
@@ -2473,6 +2635,39 @@
       }
     }
 
+    async function handleCheckSeats(booking, forceRefresh = false) {
+      if (!booking || !current || !current.profile || !Svc.checkClassSeatAvailability) return;
+      const sId = String(current.profile.studentId || current.profile.studentNumber || "").padStart(10, "0");
+      const key = SAPC.getBookingRebookKey ? SAPC.getBookingRebookKey(booking) : `${booking.className}|${booking.status}`;
+      setSeatCheckMap((prev) => ({
+        ...prev,
+        [key]: { ...(prev[key] || {}), loading: true, error: "" },
+      }));
+      try {
+        const result = await Svc.checkClassSeatAvailability({
+          studentId: sId,
+          booking,
+          forceRefresh: forceRefresh || Boolean(seatCheckMap[key] && seatCheckMap[key].result),
+        });
+        setSeatCheckMap((prev) => ({
+          ...prev,
+          [key]: { loading: false, result, error: "" },
+        }));
+      } catch (err) {
+        setSeatCheckMap((prev) => ({
+          ...prev,
+          [key]: { loading: false, result: prev[key] && prev[key].result, error: err.message || "Failed to check seat availability" },
+        }));
+      }
+    }
+
+    function handleBookAvailableSeat(matchedClass) {
+      if (!matchedClass) return;
+      setSelectedBookingDetail(null);
+      setBookingInitialClasses([matchedClass]);
+      setBookingOpen(true);
+    }
+
     const rebookableInfo = useMemo(() => {
       if (!current || !Array.isArray(current.bookings) || !SAPC.findRecentCancelledBookings) {
         return { allCancelled: [], latestBatch: [], rebookableKeys: new Set(), latestDate: null, count: 0 };
@@ -2481,7 +2676,7 @@
       return SAPC.findRecentCancelledBookings(current.bookings, sId);
     }, [current]);
 
-    const ctx = { query, setQuery, runSearch, clear, loading, step, error, setError, results, current, model, pricing, rebookableInfo, inputRef, cache,
+    const ctx = { query, setQuery, runSearch, clear, loading, step, error, setError, results, current, model, pricing, rebookableInfo, seatCheckMap, onCheckSeats: handleCheckSeats, onBookAvailableSeat: handleBookAvailableSeat, inputRef, cache,
       recentStudents,
       pick: (r) => openRow(r), openSettings: () => setSettings(true),
       bookingOpen, onToggleBooking: () => setBookingOpen((v) => !v),
@@ -2509,6 +2704,9 @@
         accountBalance=${current.profile.accountBalance}
         allBookings=${current.bookings}
         cachedResult=${regDetailsCache[getRegDetailKey(current.profile.studentId, selectedBookingDetail)] || null}
+        seatCheckInfo=${seatCheckMap[SAPC.getBookingRebookKey ? SAPC.getBookingRebookKey(selectedBookingDetail) : ""] || null}
+        onCheckSeats=${() => handleCheckSeats(selectedBookingDetail, true)}
+        onBookAvailableSeat=${handleBookAvailableSeat}
         onDetailsLoaded=${(res) => handleBookingDetailsLoaded(selectedBookingDetail, res)}
         onSelectRow=${handleSelectRegistrationRow}
         onRebook=${handleRebookCancelled}

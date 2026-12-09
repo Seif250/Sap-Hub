@@ -76,6 +76,7 @@ body {
 .pill-amber { background: var(--amber-50); color: var(--amber); }
 .pill-red { background: var(--red-50); color: var(--red); }
 .pill-gray { background: #f1f5f9; color: #475569; }
+.pill-purple { background: #f3e8ff; color: #6b21a8; }
 
 .nav-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 9px; color: #334155; font-weight: 550; cursor: pointer; border: 0; background: none; text-align: left; font-size: 12.5px; transition: background .15s, color .15s, transform .15s; }
 .nav-item:hover { background: var(--surface); }

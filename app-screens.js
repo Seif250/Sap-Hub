@@ -5,7 +5,7 @@
 (function (global) {
   const React = global.React;
   const { useState, useEffect, useMemo } = React;
-  const { html, Icon, egp, fmtDate, bookingDates, bookingStatusTone, isConsultation, breakdown } = global.UIKit;
+  const { html, Icon, egp, fmtDate, bookingDates, bookingStatusTone, isConsultation, isWaitlistBooking, breakdown } = global.UIKit;
   const KB = global.BCKnowledgeBase;
   const SAPC = global.SAPClient;
   const Svc = global.SapService;
@@ -589,6 +589,9 @@
     accountBalance = null,
     allBookings = [],
     cachedResult,
+    seatCheckInfo = null,
+    onCheckSeats = null,
+    onBookAvailableSeat = null,
     onDetailsLoaded,
     onSelectRow,
     onRebook,
@@ -723,7 +726,11 @@
     const displayCancDate = cleanVal(cd.cancDate) || "";
     const displayReason = cleanVal(cd.reason) || "";
     const isCancelledBooking = /cancel/i.test(displayStatus);
-    const isPrebookedBooking = !isCancelledBooking && /prebook|reserv/i.test(displayStatus);
+    const isWaitlistRow = Boolean(isWaitlistBooking && isWaitlistBooking(booking) && !isCancelledBooking);
+    const bookingTypeVal = cleanVal(booking.bookingType) || (isWaitlistRow ? "Waiting list registration" : "");
+    const isPrebookedBooking = !isCancelledBooking && !isWaitlistRow && /prebook|reserv/i.test(displayStatus);
+    const seatRes = seatCheckInfo && seatCheckInfo.result;
+    const seatLoading = Boolean(seatCheckInfo && seatCheckInfo.loading);
 
     const changedUser = cleanVal(ch.changed && ch.changed.user);
     const changedDate = cleanVal(ch.changed && ch.changed.date);
@@ -742,7 +749,7 @@
       if (isWebshopUser || (!u && isWebshopOrigin)) {
         return {
           title: "Online Self-Booking (Webshop)",
-          arSub: "الطالب حجز بنفسه أونلاين",
+          arSub: "Student booked online via Webshop",
           sysTag: u ? `SAP System: ${u}` : "",
           tone: "blue",
         };
@@ -750,7 +757,7 @@
       if (u) {
         return {
           title: `Advisor: ${u}`,
-          arSub: isWebshopOrigin ? "تعديل من خدمة العملاء / مستشار" : (o && o !== "—" ? `${o} · موظف خدمة العملاء` : "حجز عن طريق موظف"),
+          arSub: isWebshopOrigin ? "Updated by Customer Service / Advisor" : (o && o !== "—" ? `${o} · Customer Service Advisor` : "Booked by Advisor"),
           sysTag: o && o !== "—" ? o : "",
           tone: "slate",
         };
@@ -758,14 +765,14 @@
       if (o && o !== "—") {
         return {
           title: o,
-          arSub: "مصدر الحجز المسجل في SAP",
+          arSub: "Booking origin recorded in SAP",
           sysTag: "",
           tone: "slate",
         };
       }
       return {
         title: "Not recorded in History table",
-        arSub: "اضغط Refresh SAP لقراءة اسم الموظف من السجل",
+        arSub: "Click Refresh SAP to read advisor name from record",
         sysTag: "",
         tone: "muted",
       };
@@ -877,7 +884,17 @@
                 <span className="font-bold text-[15px] truncate" style=${{ color: "var(--bc-navy)" }}>
                   ${displayCourseTitle}
                 </span>
-                <${Pill} tone=${bookingStatusTone(displayStatus)}>${displayStatus}</${Pill}>
+                ${isWaitlistRow
+                  ? html`<span className="pill pill-purple inline-flex items-center gap-1 !text-[10.5px] font-bold">
+                      <${Icon} name="clock" size=${11} />
+                      <span>Waitlist</span>
+                    </span>`
+                  : html`<${Pill} tone=${bookingStatusTone(displayStatus, bookingTypeVal)}>${displayStatus}</${Pill}>`}
+                ${bookingTypeVal && html`
+                  <span className="pill pill-gray !text-[10px] font-medium" title="SAP Booking Type">
+                    ${bookingTypeVal}
+                  </span>
+                `}
                 ${hasLiveMatch && html`<span className="pill pill-green !text-[10px] font-semibold">Live SAP Verified</span>`}
                 ${fpl9Match && fpl9Match.isPaid && html`<span className="pill pill-green !text-[10px] font-bold">Paid · ${fmtAmt(fpl9Match.paidVal || fpl9Match.feeVal, fpl9Match.currency)}</span>`}
                 ${fpl9Match && fpl9Match.hasOpenDue && !isCancelledBooking && html`<span className="pill pill-amber !text-[10px] font-bold">Unpaid · ${fmtAmt(fpl9Match.openVal, fpl9Match.currency)} Due</span>`}
@@ -904,6 +921,19 @@
                 24h
               </button>
             </div>
+            ${!isConsultType && isWaitlistRow && onCheckSeats && html`
+              <button
+                type="button"
+                className="btn !h-7 !px-2.5 text-[11.5px]"
+                style=${{ background: "#f3e8ff", color: "#6b21a8", borderColor: "#d8b4fe" }}
+                onClick=${onCheckSeats}
+                disabled=${seatLoading}
+                title="Check live seat availability in SAP for this class"
+              >
+                <${Icon} name=${seatLoading ? "refresh" : "users"} size=${13} className=${seatLoading ? "animate-spin" : ""} />
+                <span>${seatLoading ? "Checking…" : "Check Seats"}</span>
+              </button>
+            `}
             <button type="button" className="btn !h-7 !px-2.5 text-[11.5px]" onClick=${loadFromSap} disabled=${loading} title="Refresh from SAP Registration">
               <${Icon} name="refresh" size=${13} className=${loading ? "animate-spin" : ""} />
               <span>${loading ? "Loading…" : "Refresh SAP"}</span>
@@ -932,6 +962,75 @@
             </div>
           `}
 
+          ${seatCheckInfo && html`
+            <div className=${`rounded-[10px] px-3.5 py-2.5 border flex flex-col gap-2 ${
+              seatCheckInfo.loading
+                ? "bg-purple-50/70 border-purple-200 text-purple-900"
+                : seatCheckInfo.error
+                  ? "bg-amber-50 border-amber-200 text-amber-900"
+                  : seatRes && seatRes.available
+                    ? "bg-emerald-50 border-emerald-200 text-emerald-950"
+                    : "bg-slate-50 border-slate-200 text-slate-800"
+            }`}>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-2">
+                  <${Icon}
+                    name=${seatCheckInfo.loading ? "refresh" : seatCheckInfo.error ? "alert" : seatRes && seatRes.available ? "check" : "info"}
+                    size=${15}
+                    className=${seatCheckInfo.loading ? "animate-spin text-purple-600" : seatRes && seatRes.available ? "text-emerald-600" : "text-slate-600"}
+                  />
+                  ${seatCheckInfo.loading && html`<span className="font-semibold">Checking live seat availability in SAP…</span>`}
+                  ${!seatCheckInfo.loading && seatCheckInfo.error && html`<span><b>Seat check failed: </b>${seatCheckInfo.error}</span>`}
+                  ${!seatCheckInfo.loading && !seatCheckInfo.error && seatRes && seatRes.available && html`
+                    <span className="font-bold text-emerald-800">
+                      ✓ ${seatRes.remainingSeats} seat${seatRes.remainingSeats === 1 ? "" : "s"} currently available in this class
+                      ${seatRes.maxCapacity ? html`<span className="font-normal text-[11px] opacity-80"> (of ${seatRes.maxCapacity})</span>` : null}
+                    </span>
+                  `}
+                  ${!seatCheckInfo.loading && !seatCheckInfo.error && seatRes && !seatRes.available && html`
+                    <span className="font-semibold">
+                      ${seatRes.status === "ended"
+                        ? "Class has already ended in SAP"
+                        : seatRes.status === "not_found"
+                          ? "Class is not currently open for booking in SAP"
+                          : "Currently full (0 seats available)"}
+                    </span>
+                  `}
+                </div>
+                ${!seatCheckInfo.loading && seatRes && seatRes.available && seatRes.matchedClass && onBookAvailableSeat && html`
+                  <button
+                    type="button"
+                    className="btn !h-7 !px-3 text-[11.5px] font-bold"
+                    style=${{ background: "#059669", color: "#fff", borderColor: "#047857" }}
+                    onClick=${() => onBookAvailableSeat(seatRes.matchedClass)}
+                  >
+                    <${Icon} name="plus" size=${13} />
+                    <span>Book Slot</span>
+                  </button>
+                `}
+              </div>
+              ${!seatCheckInfo.loading && seatRes && !seatRes.available && Array.isArray(seatRes.alternatives) && seatRes.alternatives.length > 0 && html`
+                <div className="pt-1 border-t border-slate-200/80 flex flex-col gap-1.5">
+                  <div className="text-[11px] font-semibold text-slate-700">Available alternative slots for this course (${seatRes.alternatives.length}):</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    ${seatRes.alternatives.map((alt, idx) => html`
+                      <button
+                        key=${alt.rowIndex != null ? `alt-${alt.rowIndex}` : `alt-${idx}`}
+                        type="button"
+                        className="btn !h-auto !py-1 !px-2 text-[11px] text-left bg-white hover:bg-emerald-50 border-slate-200 hover:border-emerald-300"
+                        onClick=${() => onBookAvailableSeat && onBookAvailableSeat(alt)}
+                        title="Click to open booking with this alternative class"
+                      >
+                        <span className="font-semibold text-slate-800">${alt.classDesc || alt.classShort || "Class"}</span>
+                        <span className="pill pill-green !text-[10px] font-bold ml-1">${alt.remainCapacity} left</span>
+                      </button>
+                    `)}
+                  </div>
+                </div>
+              `}
+            </div>
+          `}
+
           <!-- 4 Clear Summary Cards (What, When, Who & When Booked, Fees & Payment) -->
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <!-- Card 1: What was booked -->
@@ -939,7 +1038,7 @@
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold text-blue-900 flex items-center gap-1.5">
                   <${Icon} name="cap" size=${14} className="text-blue-700" />
-                  <span>إيه الحجز · What Was Booked</span>
+                  <span>What Was Booked</span>
                 </span>
                 <span className="pill pill-blue !text-[10px] font-bold">
                   ${isConsultType ? "Placement / Consultation" : "Course Booking"}
@@ -951,6 +1050,7 @@
                 ${schedInfo.termText && html`<span className="pill pill-amber !text-[10.5px] font-bold font-mono">${schedInfo.termText}</span>`}
                 ${displayCentre !== "—" && html`<span className="pill pill-slate !text-[10.5px]">${displayCentre}</span>`}
                 ${headerLevel && html`<span className="pill pill-green !text-[10.5px] font-bold">Level: ${headerLevel}</span>`}
+                ${bookingTypeVal && html`<span className=${`pill ${isWaitlistRow ? "pill-purple" : "pill-gray"} !text-[10.5px] font-semibold`}>Type: ${bookingTypeVal}</span>`}
               </div>
               ${booking.teacherName && html`
                 <div className="text-[11.5px] text-slate-700"><b>Teacher:</b> ${booking.teacherName}</div>
@@ -962,7 +1062,7 @@
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold text-emerald-950 flex items-center gap-1.5">
                   <${Icon} name="clock" size=${14} className="text-emerald-700" />
-                  <span>${isSameDayAppointment ? "ميعاد المقابلة / الاختبار · Appointment" : "مواعيد الكورس · Class Schedule"}</span>
+                  <span>${isSameDayAppointment ? "Appointment Schedule" : "Class Schedule"}</span>
                 </span>
                 ${ptAttendanceStatus && html`
                   <span className=${`pill ${/attend/i.test(ptAttendanceStatus) ? "pill-green" : /no\s*show|absen|cancel/i.test(ptAttendanceStatus) ? "pill-red" : "pill-amber"} !text-[10px] font-bold`}>
@@ -974,10 +1074,10 @@
                 ${isSameDayAppointment
                   ? (displayBegin
                       ? `${fmtDate(displayBegin)}${ptTimeSlotFormatted ? ` · ${ptTimeSlotFormatted}` : ""}`
-                      : (loading ? "جاري تحميل الميعاد من SAP…" : "الميعاد غير مسجل في هذا السجل"))
+                      : (loading ? "Loading appointment from SAP…" : "Appointment not recorded in this entry"))
                   : (displayBegin || displayEnd
                       ? `${displayBegin ? fmtDate(displayBegin) : "—"} → ${displayEnd ? fmtDate(displayEnd) : "—"}`
-                      : (loading ? "جاري تحميل التواريخ…" : "التواريخ غير متاحة"))}
+                      : (loading ? "Loading dates…" : "Dates unavailable"))}
               </div>
               <div className="text-[11.5px] text-slate-700 flex items-center gap-2 flex-wrap">
                 ${exactScheduleSummary && !isSameDayAppointment && html`
@@ -997,14 +1097,14 @@
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
                   <${Icon} name="user" size=${14} className="text-slate-600" />
-                  <span>مين حجز وامتى · Booked By & When</span>
+                  <span>Booked By & When</span>
                 </span>
                 ${displayOrigin !== "—" && html`<span className="pill pill-slate !text-[10px] font-semibold">${displayOrigin}</span>`}
               </div>
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div>
                   <div className="text-[13px] font-bold text-slate-900">${createdActor.title}</div>
-                  <div className="text-[11px] text-slate-500" dir="rtl">${createdActor.arSub}</div>
+                  <div className="text-[11px] text-slate-500">${createdActor.arSub}</div>
                 </div>
                 <div className="text-right">
                   <div className="text-[12.5px] font-mono font-bold text-[#092b57] num">
@@ -1016,7 +1116,7 @@
               ${hasMeaningfulChange && changedActor && html`
                 <div className="pt-1.5 border-t border-slate-200/70 flex items-center justify-between gap-2 text-[11px]">
                   <span className="text-slate-600">
-                    <b>آخر تعديل (Changed):</b> ${changedActor.title}
+                    <b>Last Changed:</b> ${changedActor.title}
                   </span>
                   <span className="font-mono font-semibold text-slate-800 num">
                     ${changedDate ? fmtDate(changedDate) : ""}${changedTime ? ` · ${changedTime}` : ""}
@@ -1036,16 +1136,16 @@
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1.5">
                   <${Icon} name="coins" size=${14} className="text-amber-700" />
-                  <span>الرسوم والدفع · Fees & Payment</span>
+                  <span>Fees & Payment</span>
                 </span>
                 ${fpl9Match
                   ? (fpl9Match.isPaid
-                      ? html`<span className="pill pill-green !text-[10px] font-bold">Paid ✓ · تم الدفع</span>`
+                      ? html`<span className="pill pill-green !text-[10px] font-bold">Paid ✓</span>`
                       : fpl9Match.hasOpenDue
-                      ? html`<span className="pill pill-amber !text-[10px] font-bold">Awaiting Payment · بانتظار الدفع</span>`
+                      ? html`<span className="pill pill-amber !text-[10px] font-bold">Awaiting Payment</span>`
                       : null)
                   : isPrebookedBooking
-                  ? html`<span className="pill pill-amber !text-[10px] font-bold">Prebooked · بانتظار الدفع</span>`
+                  ? html`<span className="pill pill-amber !text-[10px] font-bold">Prebooked · Awaiting Payment</span>`
                   : (isCancelledBooking ? html`<span className="pill pill-red !text-[10px]">Cancelled</span>` : null)}
               </div>
               <div className="flex items-baseline justify-between gap-2">
@@ -1076,7 +1176,7 @@
                   ${po.instalmentType
                     ? `Instalment: ${po.instalmentType}`
                     : isPrebookedBooking
-                    ? "حجز مبدئي (مهلة 24 ساعة) — لم يتم تسجيل إيصال دفع بعد في الحساب"
+                    ? "Prebooked (24-hour hold) — no payment receipt recorded in account yet"
                     : "No separate payment receipt linked in FPL9 for this booking."}
                 </div>
               `}
@@ -1094,12 +1194,13 @@
                 ${hasLiveMatch ? "Synced live from SAP ZHER_WA_REGISTRATION" : "From SAP Booking History"}
               </span>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
               ${fieldRow("Course", displayCourse, true)}
               ${fieldRow("Year", displayYear, true)}
               ${fieldRow("Period", displayPeriod)}
               ${fieldRow("Origin", displayOrigin)}
-              ${fieldRow("Status", displayStatus)}
+              ${fieldRow("Booking Type", bookingTypeVal || "—")}
+              ${fieldRow("Status", isWaitlistRow ? `${displayStatus} (Waitlist)` : displayStatus)}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
               <div className="sm:col-span-2">${fieldRow("Class", displayClass)}</div>

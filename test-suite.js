@@ -465,6 +465,354 @@
     );
 
     // =========================================================================
+    // 5c. Waitlist Exclusion & B1/B2 8-Term Progression (v9.3)
+    // =========================================================================
+    const wlRow = {
+      course: "OCT-USB1.1",
+      courseDescription: "Upper Secondary Plus B1.1",
+      classShort: "OCT USecPlus B1.1 Sat13:00-15:00 T1",
+      session: "2026 YL Term 1 10.09.2026 07.11.2026",
+      bookingType: "Waiting list registration",
+      status: "Booked",
+      begin: "12.09.2026",
+      end: "07.11.2026",
+    };
+    const regRow = {
+      course: "OCT-USB1.1",
+      courseDescription: "Upper Secondary Plus B1.1",
+      classShort: "OCT USecPlus B1.1 Sat12:00-14:00 T2",
+      session: "2026 YL Term 2 12.11.2026 23.01.2027",
+      bookingType: "Regular booking",
+      status: "Booked",
+      begin: "14.11.2026",
+      end: "23.01.2027",
+    };
+    assert(
+      "Waitlist Detection",
+      "UIKit/KB/SAP treat 'Waiting list registration' (even with status='Booked') as waitlist and NOT booked",
+      Boolean(
+        global.UIKit &&
+          global.UIKit.isWaitlistBooking(wlRow) &&
+          !global.UIKit.isWaitlistBooking(regRow) &&
+          global.UIKit.bookingStatusTone("Booked", "Waiting list registration") === "purple" &&
+          KB.isWaitlistBooking(wlRow) &&
+          !KB.isWaitlistBooking(regRow) &&
+          SAP &&
+          SAP.isWaitlistBooking(wlRow) &&
+          !SAP.isBookedBooking(wlRow) &&
+          SAP.isBookedBooking(regRow)
+      ),
+      `uikitWl=${global.UIKit && global.UIKit.isWaitlistBooking(wlRow)}, sapBooked=${SAP && SAP.isBookedBooking(wlRow)}`
+    );
+
+    // Exact replica of student 0061320021 (DOB 20.10.2009):
+    // 11 course rows: 4 Waitlist + 2 Cancelled + 3 effective B1.1 (T1, T2, T3) + 2 effective B1.2 (T2, T3) => 5/8 B1 terms (NOT ready for B2)
+    const student0061320021Bookings = [
+      { course: "OCT-USB1.1", courseDescription: "Upper Secondary Plus B1.1", classShort: "OCT USecPlus B1.1 Fri 09:30-11:30 T3", session: "2026 YL Term 3", bookingType: "Regular booking", status: "Booked", begin: "29.01.2027", end: "09.04.2027", bookingDate: "07.12.2026" },
+      { course: "OCT-USB2.1", courseDescription: "Upper Secondary Plus B2.1", classShort: "OCT USecPlus B2.1 Fri 13:00-15:00 T3", session: "2026 YL Term 3", bookingType: "Regular booking", status: "Booking Cancelled", begin: "29.01.2027", end: "09.04.2027", bookingDate: "03.12.2026" },
+      { course: "OCT-USB1.1", courseDescription: "Upper Secondary Plus B1.1", classShort: "OCT USecPlus B1.1 Fri10:30-12:30 T1", session: "2026 YL Term 1", bookingType: "Waiting list registration", status: "Booked", begin: "11.09.2026", end: "06.11.2026", bookingDate: "02.09.2026" },
+      { course: "OCT-USB1.1", courseDescription: "Upper Secondary Plus B1.1", classShort: "OCT USecPlus B1.1 Sat13:00-15:00 T1", session: "2026 YL Term 1", bookingType: "Waiting list registration", status: "Booked", begin: "12.09.2026", end: "07.11.2026", bookingDate: "02.09.2026" },
+      { course: "CTS-USB1.1", courseDescription: "Upper Secondary Plus B1.1", classShort: "CTS USecPlus B1.1 Sat15:30-17:30 T1", session: "2026 YL Term 1", bookingType: "Regular booking", status: "Booked", begin: "12.09.2026", end: "07.11.2026", bookingDate: "02.09.2026" },
+      { course: "OCT-USB1.1", courseDescription: "Upper Secondary Plus B1.1", classShort: "OCT USecPlus B1.1 Sat12:00-14:00 T2", session: "2026 YL Term 2", bookingType: "Regular booking", status: "Booked", begin: "14.11.2026", end: "23.01.2027", bookingDate: "02.09.2026" },
+      { course: "OCT-USB1", courseDescription: "Upper Secondary Plus B1.2", classShort: "OCT Upp Sec Plus B1.2 Fri 16:30-18:30 T4", session: "2025 YL Term 4", bookingType: "Waiting list registration", status: "Booked", begin: "17.04.2026", end: "27.06.2026", bookingDate: "17.03.2026" },
+      { course: "OCT-USB1.2", courseDescription: "Upper Secondary Plus B1.2", classShort: "OCT Upp Sec Plus B1.2 Sat 13:00-15:00 T4", session: "2025 YL Term 4", bookingType: "Waiting list registration", status: "Booked", begin: "18.04.2026", end: "27.06.2026", bookingDate: "17.03.2026" },
+      { course: "OCT-USB1.2", courseDescription: "Upper Secondary Plus B1.2", classShort: "OCT Upp Sec Plus B1.2 Sat 12:00-14:00 T3", session: "2025 YL Term 3", bookingType: "Regular booking", status: "Booked", begin: "07.02.2026", end: "04.04.2026", bookingDate: "17.01.2026" },
+      { course: "OCT-USB1.2", courseDescription: "Upper Secondary Plus B1.2", classShort: "OCT Upp Sec Plus B1.2 Sat 12:00-14:00 T3", session: "2025 YL Term 3", bookingType: "Reservation", status: "Prebooking Cancelled", begin: "07.02.2026", end: "04.04.2026", bookingDate: "14.01.2026" },
+      { course: "OCT-USB1.2", courseDescription: "Upper Secondary Plus B1.2", classShort: "OCT Upp Sec Plus B1.2 Sat 12:00-14:00 T2", session: "2025 YL Term 2", bookingType: "Regular booking", status: "Booked", begin: "15.11.2025", end: "24.01.2026", bookingDate: "19.08.2025" },
+      { course: "EG OCT-YLCons", courseDescription: "EG 6th of Oct Young Learners Consultation", classShort: "EG 6th of Oct YL Consultation Aug'25", session: "2025 Permanent offer", bookingType: "Regular booking", status: "Completed with Success", begin: "11.08.2025", end: "11.08.2025", bookingDate: "11.08.2025" },
+    ];
+    const faridaAnalysis = KB.analyzeSapStudentAndHistory({
+      student: { dob: "20.10.2009", level: "B1.1", age: 17 },
+      bookings: student0061320021Bookings,
+      notes: [],
+    });
+    const fp = faridaAnalysis.progression;
+    assert(
+      "0061320021 B1 8-Term + Waitlist Exclusion",
+      "0061320021 replica excludes 4 waitlist rows => 5/8 B1 terms (B1.1: 3/4, B1.2: 2/4), not ready for B2",
+      Boolean(
+        fp &&
+          faridaAnalysis.waitlistExcludedCount === 4 &&
+          fp.requiredTerms === 8 &&
+          fp.totalEffectiveBooked === 5 &&
+          fp.isUpgradeReadyNow === false &&
+          fp.dualBandSummary &&
+          fp.dualBandSummary.part1.countBooked === 3 &&
+          fp.dualBandSummary.part2.countBooked === 2 &&
+          fp.recommendedBookingLevel === "Upper Secondary Plus B1.1"
+      ),
+      fp
+        ? `wlExcl=${faridaAnalysis.waitlistExcludedCount}, total=${fp.totalEffectiveBooked}/${fp.requiredTerms}, p1=${fp.dualBandSummary && fp.dualBandSummary.part1.countBooked}, p2=${fp.dualBandSummary && fp.dualBandSummary.part2.countBooked}, ready=${fp.isUpgradeReadyNow}, rec=${fp.recommendedBookingLevel}`
+        : "no progression"
+    );
+
+    // Regression test for student 0060862530 (Primary Plus 1: T2 & T3 booked in 2025/2026, two T4 "Waiting list registration" rows, T1 booked in 2026/2027)
+    const meralAnalysis = KB.analyzeSapStudentAndHistory({
+      student: { dob: "11.11.2016", level: "Primary Plus 1" },
+      bookings: [
+        { courseCode: "AIS-PP1", courseDescription: "Primary Plus 1", className: "AIS PriPlus1 UP Fri 10:30 AM - 12:30 PM T1", bookingType: "Regular booking", status: "Booked", start: "11.09.2026", end: "06.11.2026", bookingDate: "17.09.2026" },
+        { courseCode: "HLP-PP1", courseDescription: "Primary Plus 1", className: "HLP NCA PriPlus1 UP Fri 10:30 AM - 12:30 PM T1", bookingType: "Regular booking", status: "Booking Cancelled", start: "11.09.2026", end: "06.11.2026", bookingDate: "03.09.2026" },
+        { courseCode: "CTS-PP1", courseDescription: "Primary Plus 1", className: "CTS Primary Plus 1 LP Fri 2:00 PM - 4:00 PM T4", bookingType: "Waiting list registration", status: "Booked", start: "17.04.2026", end: "26.06.2026", bookingDate: "08.04.2026" },
+        { courseCode: "CTS-PP1", courseDescription: "Primary Plus 1", className: "CTS Primary Plus 1 LP Fri 10:30 AM - 12:30 PM T4", bookingType: "Waiting list registration", status: "Booked", start: "17.04.2026", end: "26.06.2026", bookingDate: "08.04.2026" },
+        { courseCode: "CTS-PP1", courseDescription: "Primary Plus 1", className: "CTS Primary Plus 1 LP Fri 1:00 PM - 3:00 PM T3", bookingType: "Regular booking", status: "Booked", start: "06.02.2026", end: "03.04.2026", bookingDate: "17.10.2025" },
+        { courseCode: "CTS-PP1", courseDescription: "Primary Plus 1", className: "CTS Primary Plus 1 LP Fri 9:30 AM - 11:30 AM T2", bookingType: "Regular booking", status: "Booked", start: "14.11.2025", end: "23.01.2026", bookingDate: "17.10.2025" },
+      ],
+      notes: [],
+    });
+    const mp = meralAnalysis.progression;
+    assert(
+      "0060862530 T4 Waitlist Exclusion",
+      "Primary Plus 1 student with T4 Waitlist rows does NOT mark T4 attended and does NOT falsely upgrade",
+      Boolean(
+        mp &&
+          !mp.winterBooked.includes("T4") &&
+          mp.winterBooked.join(",") === "T1,T2,T3" &&
+          mp.totalEffectiveBooked === 3 &&
+          meralAnalysis.waitlistExcludedCount === 2 &&
+          mp.isUpgradeReadyNow === false &&
+          mp.recommendedBookingLevel === "Primary Plus 1"
+      ),
+      mp
+        ? `winterBooked=[${mp.winterBooked.join(",")}], total=${mp.totalEffectiveBooked}, wlExcl=${meralAnalysis.waitlistExcludedCount}, ready=${mp.isUpgradeReadyNow}, rec=${mp.recommendedBookingLevel}`
+        : "no progression"
+    );
+
+    // B1 8/8 with Summer Course makeup (4 B1.1 + 2 B1.2 + Summer 1 + Summer 2) => Upgrades to Upper Secondary Plus B2.1
+    const b1SummerCompleteAnalysis = KB.analyzeSapStudentAndHistory({
+      student: { dob: "20.10.2009", level: "B1.1", age: 17 },
+      bookings: [
+        { course: "OCT-USB1.1", courseDescription: "Upper Secondary Plus B1.1", classShort: "OCT USecPlus B1.1 T1", session: "2025 YL Term 1", bookingType: "Regular booking", status: "Booked", begin: "11.09.2025", end: "06.11.2025" },
+        { course: "OCT-USB1.1", courseDescription: "Upper Secondary Plus B1.1", classShort: "OCT USecPlus B1.1 T2", session: "2025 YL Term 2", bookingType: "Regular booking", status: "Booked", begin: "14.11.2025", end: "23.01.2026" },
+        { course: "OCT-USB1.1", courseDescription: "Upper Secondary Plus B1.1", classShort: "OCT USecPlus B1.1 T3", session: "2025 YL Term 3", bookingType: "Regular booking", status: "Booked", begin: "07.02.2026", end: "04.04.2026" },
+        { course: "OCT-USB1.1", courseDescription: "Upper Secondary Plus B1.1", classShort: "OCT USecPlus B1.1 T4", session: "2025 YL Term 4", bookingType: "Regular booking", status: "Booked", begin: "17.04.2026", end: "27.06.2026" },
+        { course: "OCT-USB1.2", courseDescription: "Upper Secondary Plus B1.2", classShort: "OCT USecPlus B1.2 T1", session: "2026 YL Term 1", bookingType: "Regular booking", status: "Booked", begin: "11.09.2026", end: "06.11.2026" },
+        { course: "OCT-USB1.2", courseDescription: "Upper Secondary Plus B1.2", classShort: "OCT USecPlus B1.2 T2", session: "2026 YL Term 2", bookingType: "Regular booking", status: "Booked", begin: "14.11.2026", end: "23.01.2027" },
+        { course: "OCT-USB1.2", courseDescription: "Upper Secondary Plus B1.2", classShort: "OCT USecPlus B1.2 Summer 1", session: "2026 YL Summer 1", bookingType: "Regular booking", status: "Booked", begin: "01.07.2026", end: "30.07.2026" },
+        { course: "OCT-USB1.2", courseDescription: "Upper Secondary Plus B1.2", classShort: "OCT USecPlus B1.2 Summer 2", session: "2026 YL Summer 2", bookingType: "Regular booking", status: "Booked", begin: "01.08.2026", end: "30.08.2026" },
+      ],
+      notes: [],
+    });
+    const b1SumP = b1SummerCompleteAnalysis.progression;
+    assert(
+      "B1 Summer Makeup Progression",
+      "B1 reaches 8/8 using Summer S1+S2 (4 B1.1 + 2 B1.2 + 2 Summer) => ready for Upper Secondary Plus B2.1",
+      Boolean(
+        b1SumP &&
+          b1SumP.requiredTerms === 8 &&
+          b1SumP.totalEffectiveBooked === 8 &&
+          b1SumP.isUpgradeReadyNow === true &&
+          b1SumP.recommendedBookingLevel === "Upper Secondary Plus B2.1"
+      ),
+      b1SumP
+        ? `total=${b1SumP.totalEffectiveBooked}/${b1SumP.requiredTerms}, ready=${b1SumP.isUpgradeReadyNow}, rec=${b1SumP.recommendedBookingLevel}`
+        : "no progression"
+    );
+
+    // B2 8-term rule: 4 B2.1 + 3 B2.2 = 7/8 (not ready); 4 B2.1 + 4 B2.2 = 8/8 => Upper Secondary Plus C1.1
+    const b2Seven = KB.analyzeSapStudentAndHistory({
+      student: { dob: "20.10.2009", level: "B2.1", age: 17 },
+      bookings: [
+        { course: "OCT-USB2.1", courseDescription: "Upper Secondary Plus B2.1", classShort: "OCT USecPlus B2.1 T1", session: "2025 YL Term 1", bookingType: "Regular booking", status: "Booked" },
+        { course: "OCT-USB2.1", courseDescription: "Upper Secondary Plus B2.1", classShort: "OCT USecPlus B2.1 T2", session: "2025 YL Term 2", bookingType: "Regular booking", status: "Booked" },
+        { course: "OCT-USB2.1", courseDescription: "Upper Secondary Plus B2.1", classShort: "OCT USecPlus B2.1 T3", session: "2025 YL Term 3", bookingType: "Regular booking", status: "Booked" },
+        { course: "OCT-USB2.1", courseDescription: "Upper Secondary Plus B2.1", classShort: "OCT USecPlus B2.1 T4", session: "2025 YL Term 4", bookingType: "Regular booking", status: "Booked" },
+        { course: "OCT-USB2.2", courseDescription: "Upper Secondary Plus B2.2", classShort: "OCT USecPlus B2.2 T1", session: "2026 YL Term 1", bookingType: "Regular booking", status: "Booked" },
+        { course: "OCT-USB2.2", courseDescription: "Upper Secondary Plus B2.2", classShort: "OCT USecPlus B2.2 T2", session: "2026 YL Term 2", bookingType: "Regular booking", status: "Booked" },
+        { course: "OCT-USB2.2", courseDescription: "Upper Secondary Plus B2.2", classShort: "OCT USecPlus B2.2 T3", session: "2026 YL Term 3", bookingType: "Regular booking", status: "Booked" },
+      ],
+      notes: [],
+    }).progression;
+    const b2Eight = KB.analyzeSapStudentAndHistory({
+      student: { dob: "20.10.2009", level: "B2.1", age: 17 },
+      bookings: [
+        { course: "OCT-USB2.1", courseDescription: "Upper Secondary Plus B2.1", classShort: "OCT USecPlus B2.1 T1", session: "2025 YL Term 1", bookingType: "Regular booking", status: "Booked" },
+        { course: "OCT-USB2.1", courseDescription: "Upper Secondary Plus B2.1", classShort: "OCT USecPlus B2.1 T2", session: "2025 YL Term 2", bookingType: "Regular booking", status: "Booked" },
+        { course: "OCT-USB2.1", courseDescription: "Upper Secondary Plus B2.1", classShort: "OCT USecPlus B2.1 T3", session: "2025 YL Term 3", bookingType: "Regular booking", status: "Booked" },
+        { course: "OCT-USB2.1", courseDescription: "Upper Secondary Plus B2.1", classShort: "OCT USecPlus B2.1 T4", session: "2025 YL Term 4", bookingType: "Regular booking", status: "Booked" },
+        { course: "OCT-USB2.2", courseDescription: "Upper Secondary Plus B2.2", classShort: "OCT USecPlus B2.2 T1", session: "2026 YL Term 1", bookingType: "Regular booking", status: "Booked" },
+        { course: "OCT-USB2.2", courseDescription: "Upper Secondary Plus B2.2", classShort: "OCT USecPlus B2.2 T2", session: "2026 YL Term 2", bookingType: "Regular booking", status: "Booked" },
+        { course: "OCT-USB2.2", courseDescription: "Upper Secondary Plus B2.2", classShort: "OCT USecPlus B2.2 T3", session: "2026 YL Term 3", bookingType: "Regular booking", status: "Booked" },
+        { course: "OCT-USB2.2", courseDescription: "Upper Secondary Plus B2.2", classShort: "OCT USecPlus B2.2 T4", session: "2026 YL Term 4", bookingType: "Regular booking", status: "Booked" },
+      ],
+      notes: [],
+    }).progression;
+    assert(
+      "B2 8-Term Progression",
+      "B2 requires 8 terms (4 B2.1 + 4 B2.2) to advance to Upper Secondary Plus C1.1",
+      Boolean(
+        b2Seven &&
+          b2Seven.requiredTerms === 8 &&
+          b2Seven.totalEffectiveBooked === 7 &&
+          b2Seven.isUpgradeReadyNow === false &&
+          b2Eight &&
+          b2Eight.requiredTerms === 8 &&
+          b2Eight.totalEffectiveBooked === 8 &&
+          b2Eight.isUpgradeReadyNow === true &&
+          b2Eight.recommendedBookingLevel === "Upper Secondary Plus C1.1"
+      ),
+      `b2_7=${b2Seven && b2Seven.totalEffectiveBooked}/${b2Seven && b2Seven.requiredTerms} ready=${b2Seven && b2Seven.isUpgradeReadyNow}, b2_8=${b2Eight && b2Eight.totalEffectiveBooked}/${b2Eight && b2Eight.requiredTerms} ready=${b2Eight && b2Eight.isUpgradeReadyNow} rec=${b2Eight && b2Eight.recommendedBookingLevel}`
+    );
+
+    const actionMs = (b) => {
+      const d = KB.parseFlexibleDate(b.bookingDate);
+      const dateMs = d ? d.getTime() : 0;
+      const t = String(b.bookingTime || "").trim();
+      const m = t.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?/i);
+      let timeMs = 0;
+      if (m) {
+        let hh = parseInt(m[1], 10);
+        const mm = parseInt(m[2], 10) || 0;
+        const ss = parseInt(m[3], 10) || 0;
+        const ap = (m[4] || "").toUpperCase();
+        if (ap === "PM" && hh < 12) hh += 12;
+        if (ap === "AM" && hh === 12) hh = 0;
+        timeMs = ((hh * 3600) + (mm * 60) + ss) * 1000;
+      }
+      return dateMs + timeMs;
+    };
+    const sameDayRows = [
+      { id: "earliest", bookingDate: "02.09.2026", bookingTime: "15:57:45" },
+      { id: "third", bookingDate: "02.09.2026", bookingTime: "16:00:37" },
+      { id: "latest", bookingDate: "02.09.2026", bookingTime: "16:00:38" },
+      { id: "second", bookingDate: "02.09.2026", bookingTime: "15:59:08" },
+    ].sort((a, b) => actionMs(b) - actionMs(a));
+    assert(
+      "Newest-First Action Sort",
+      "Same-day actions sort strictly descending by bookingDate + bookingTime (newest on top)",
+      sameDayRows.map((x) => x.id).join(",") === "latest,third,second,earliest",
+      `order=${sameDayRows.map((x) => `${x.id}(${x.bookingTime})`).join(" -> ")}`
+    );
+
+    // =========================================================================
+    // 5d. 6-Month Attendance Gap -> New Placement Test Required (v9.7)
+    // =========================================================================
+    const gapRefDate = new Date(2026, 11, 7); // 07.12.2026
+    const child6mGap = KB.analyzeSapStudentAndHistory(
+      { dob: "10.05.2016", level: "UP Primary Plus 2" },
+      [
+        { courseCode: "OCT-UPP2", courseDescription: "UP Primary Plus 2", className: "OCT UPP2 Fri T3", bookingType: "Regular booking", status: "Booked", end: "07.06.2026", start: "10.04.2026", bookingDate: "01.04.2026" },
+        { courseCode: "OCT-UPP2", courseDescription: "UP Primary Plus 2", className: "OCT UPP2 Sat T1", bookingType: "Waiting list registration", status: "Booked", end: "07.11.2026", start: "12.09.2026", bookingDate: "02.09.2026" },
+        { courseCode: "OCT-UPP2", courseDescription: "UP Primary Plus 2", className: "OCT UPP2 Fri T1", bookingType: "Reservation", status: "Prebooking Cancelled", end: "06.11.2026", start: "11.09.2026", bookingDate: "05.09.2026" },
+      ],
+      gapRefDate
+    );
+    const child5mRecent = KB.analyzeSapStudentAndHistory(
+      { dob: "10.05.2016", level: "UP Primary Plus 2" },
+      [
+        { courseCode: "OCT-UPP2", courseDescription: "UP Primary Plus 2", className: "OCT UPP2 Sat T4", bookingType: "Regular booking", status: "Booked", end: "27.06.2026", start: "18.04.2026", bookingDate: "01.04.2026" },
+      ],
+      gapRefDate
+    );
+    const earlyYearsGap = KB.analyzeSapStudentAndHistory(
+      { dob: "10.05.2022", level: "Early Years 2 (Ducks)" },
+      [
+        { courseCode: "OCT-EY2", courseDescription: "Early Years 2 Ducks", className: "OCT Ducks T2", bookingType: "Regular booking", status: "Booked", end: "01.01.2026", start: "10.11.2025", bookingDate: "01.11.2025" },
+      ],
+      gapRefDate
+    );
+    const childWithNewerPT = KB.analyzeSapStudentAndHistory(
+      { dob: "10.05.2016", level: "UP Primary Plus 2" },
+      [
+        { courseCode: "OCT-UPP2", courseDescription: "UP Primary Plus 2", className: "OCT UPP2 T2", bookingType: "Regular booking", status: "Booked", end: "01.03.2026", start: "05.01.2026", bookingDate: "01.01.2026" },
+        { courseCode: "EG OCT-YLCons", courseDescription: "EG YL Consultation Nov26", className: "EG YL Consultation", bookingType: "Regular booking", status: "Completed with Success", bookingDate: "01.11.2026", actualStartDate: "01.11.2026" },
+      ],
+      gapRefDate
+    );
+    assert(
+      "6-Month Gap New PT Rule",
+      "Child with >=6M since last attended course end needs New PT (ignores waitlist/cancelled, exempts EY & newer PT)",
+      Boolean(
+        child6mGap.needsNewPTDueToInactivity === true &&
+          child6mGap.ptRequired === true &&
+          child6mGap.monthsSinceLastCourseEnd === 6 &&
+          child5mRecent.needsNewPTDueToInactivity === false &&
+          child5mRecent.ptRequired === false &&
+          earlyYearsGap.needsNewPTDueToInactivity === false &&
+          childWithNewerPT.needsNewPTDueToInactivity === false
+      ),
+      `6mGap=${child6mGap.needsNewPTDueToInactivity}(m=${child6mGap.monthsSinceLastCourseEnd}), 5m=${child5mRecent.needsNewPTDueToInactivity}, ey=${earlyYearsGap.needsNewPTDueToInactivity}, newPT=${childWithNewerPT.needsNewPTDueToInactivity}`
+    );
+
+    // =========================================================================
+    // 5e. V_LIST Seat Capacity & Nested Table Row Parsing (v9.9)
+    // =========================================================================
+    const mockVListPopupHtml = `
+      <table id="WD0575" ct="ST" data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB.ID_00010025:V_LIST.DYNAMIC_TABLE"}}}'>
+        <tbody id="WD0575-contentTBody">
+          <tr rt="2">
+            <th id="WD057A" subct="HC" lsdata='{"2":"SELECTIONCOLUMN","3":"SELECTION_TOGGLE"}'></th>
+            <th id="WD057B" subct="HC"><table><tr><td><span data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB.ID_00010025:V_LIST.E_STEXT_EC"}}}' lsdata='{"1":"Class"}'>Class</span></td></tr></table></th>
+            <th id="WD057F" subct="HC"><span data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB.ID_00010025:V_LIST.EV_BEGDA_EC"}}}' lsdata='{"1":"Class start date"}'>Class start date</span></th>
+            <th id="WD0583" subct="HC"><span data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB.ID_00010025:V_LIST.EV_ENDDA_EC"}}}' lsdata='{"1":"Class end date"}'>Class end date</span></th>
+            <th id="WD0587" subct="HC"><span data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB.ID_00010025:V_LIST.F_SHORT_EC"}}}' lsdata='{"1":"Location"}'>Location</span></th>
+            <th id="WD058B" subct="HC"><span data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB.ID_00010025:V_LIST.SM_LEVEL_EC"}}}' lsdata='{"1":"Academic Level"}'>Academic Level</span></th>
+            <th id="WD058F" subct="HC"><span data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB.ID_00010025:V_LIST.PERYR_EC"}}}' lsdata='{"1":"Year"}'>Year</span></th>
+            <th id="WD0593" subct="HC"><span data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB.ID_00010025:V_LIST.PERIT_EC"}}}' lsdata='{"1":"Session"}'>Session</span></th>
+            <th id="WD0597" subct="HC"><span data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB.ID_00010025:V_LIST.CAPA_REMAIN_EC"}}}' lsdata='{"1":"Remain. capacity"}'>Remain. capacity</span></th>
+            <th id="WD059B" subct="HC"><span data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB.ID_00010025:V_LIST.CAPA_OPTIMUM_EC"}}}' lsdata='{"1":"Opt. capacity"}'>Opt. capacity</span></th>
+            <th id="WD059F" subct="HC"><span data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB.ID_00010025:V_LIST.CAPA_MAXIMUM_EC"}}}' lsdata='{"1":"Max. capacity"}'>Max. capacity</span></th>
+            <th id="WD05A3" subct="HC"><span data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB.ID_00010025:V_LIST.REMAIN_OPT_CAPA_EC"}}}' lsdata='{"1":"Remain.Opt.Capacity. from keydate on"}'>Remain.Opt.Capacity</span></th>
+            <th id="WD05A7" subct="HC"><span data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB.ID_00010025:V_LIST.D_STEXT_EC"}}}' lsdata='{"1":"Event type"}'>Event type</span></th>
+            <th id="WD05AB" subct="HC"><span data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB.ID_00010025:V_LIST.D_AGEFROM_EC"}}}' lsdata='{"1":"Age from"}'>Age from</span></th>
+            <th id="WD05AF" subct="HC"><span data-hint='{"WebAssistant":{"id":{"id":"FPM_LIST_UIBB.ID_00010025:V_LIST.D_AGETO_EC"}}}' lsdata='{"1":"Age to"}'>Age to</span></th>
+          </tr>
+          <tr rr="1" id="WD0575-mrss-cont-none-Row-0">
+            <td id="WD05B1" subct="SC"></td>
+            <td id="WD05B2" subct="STC"><span>AIS PriPlus3 UP Fri 9:30-11:30 T3</span></td>
+            <td id="WD05B3" subct="STC"><span>29.01.2027</span></td>
+            <td id="WD05B4" subct="STC"><span>09.04.2027</span></td>
+            <td id="WD05B5" subct="STC"><span>EG AIS</span></td>
+            <td id="WD05B6" subct="STC"><table ct="GL"><tbody><tr><td ct="GLC"><span>Primary Plus 3</span></td></tr></tbody></table></td>
+            <td id="WD05B7" subct="STC"><span>2026</span></td>
+            <td id="WD05B8" subct="STC"><span>2026 YL Term 3</span></td>
+            <td id="WD05B9" subct="STC"><span>11</span></td>
+            <td id="WD05BA" subct="STC"><span>14</span></td>
+            <td id="WD05BB" subct="STC"><span>16</span></td>
+            <td id="WD05BC" subct="STC"><span>9</span></td>
+            <td id="WD05BD" subct="STC"><span>16 Lessons</span></td>
+            <td id="WD05BE" subct="STC"><span>9</span></td>
+            <td id="WD05BF" subct="STC"><span>11</span></td>
+          </tr>
+          <tr rr="2" id="WD0575-mrss-cont-none-Row-1">
+            <td id="WD05C1" subct="SC"></td>
+            <td id="WD05C2" subct="STC"><span>AIS PriPlus3 LP Fri 15:30-17:30 T3</span></td>
+            <td id="WD05C3" subct="STC"><span>29.01.2027</span></td>
+            <td id="WD05C4" subct="STC"><span>09.04.2027</span></td>
+            <td id="WD05C5" subct="STC"><span>EG AIS</span></td>
+            <td id="WD05C6" subct="STC"><table ct="GL"><tbody><tr><td ct="GLC"><span>Primary Plus 3</span></td></tr></tbody></table></td>
+            <td id="WD05C7" subct="STC"><span>2026</span></td>
+            <td id="WD05C8" subct="STC"><span>2026 YL Term 3</span></td>
+            <td id="WD05C9" subct="STC"><span>0</span></td>
+            <td id="WD05CA" subct="STC"><span>14</span></td>
+            <td id="WD05CB" subct="STC"><span>16</span></td>
+            <td id="WD05CC" subct="STC"><span>0</span></td>
+            <td id="WD05CD" subct="STC"><span>16 Lessons</span></td>
+            <td id="WD05CE" subct="STC"><span>9</span></td>
+            <td id="WD05CF" subct="STC"><span>11</span></td>
+          </tr>
+        </tbody>
+      </table>`;
+    const parsedVList = SAP ? SAP.parseRegistrationClasses(mockVListPopupHtml) : [];
+    assert(
+      "V_LIST Seat Capacity Parsing",
+      "parseRegistrationClasses survives nested <table ct='GL'> cells and parses remaining/opt/max seats, session & eventType",
+      Boolean(
+        parsedVList.length === 2 &&
+          parsedVList[0].remainingCapacityNum === 11 &&
+          parsedVList[0].remainCapacity === 11 &&
+          parsedVList[0].optCapacity === "14" &&
+          parsedVList[0].maxCapacity === 16 &&
+          parsedVList[0].session === "2026 YL Term 3" &&
+          parsedVList[0].eventType === "16 Lessons" &&
+          parsedVList[1].remainingCapacityNum === 0 &&
+          parsedVList[1].maxCapacity === 16
+      ),
+      parsedVList[0]
+        ? `r1: rem=${parsedVList[0].remainingCapacityNum}/${parsedVList[0].maxCapacity}, sess='${parsedVList[0].session}', ev='${parsedVList[0].eventType}'; r2: rem=${parsedVList[1] && parsedVList[1].remainingCapacityNum}`
+        : `count=${parsedVList.length}`
+    );
+
+    // =========================================================================
     // 6. Optional Live SAP FPL9 Smoke Test (when options.live === true)
     // =========================================================================
     if (options.live && Svc && Svc.fetchStudentAccountBalance) {

@@ -48,6 +48,8 @@
     phone: '<path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/>',
     database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5"/><path d="M3 12c0 1.7 4 3 9 3s9-1.3 9-3"/>',
     sliders: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+    clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
   };
   function Icon({ name, size = 16, className = "", strokeWidth = 1.8 }) {
     return html`<svg width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -162,12 +164,20 @@
       isAnnualPeriod: false,
     };
   }
-  function bookingStatusTone(status) {
+  const isWaitlistBooking = (b) => {
+    if (!b) return false;
+    const t = String(b.bookingType || "").toLowerCase();
+    const s = String(b.status || b.bookingStatus || "").toLowerCase();
+    return t.includes("wait") || s.includes("wait");
+  };
+  function bookingStatusTone(status, bookingType = "") {
     const s = (status || "").toLowerCase();
+    const t = (bookingType || "").toLowerCase();
     if (s.includes("cancel")) return "red";
+    if (t.includes("wait") || s.includes("wait")) return "purple";
     if (s.includes("completed")) return "green";
     if (s.includes("booked")) return "blue";
-    if (s.includes("wait") || s.includes("reserv")) return "amber";
+    if (s.includes("reserv") || s.includes("prebook")) return "amber";
     return "gray";
   }
   const isConsultation = (b) =>
@@ -243,6 +253,12 @@
       };
     } else if (a.hasActiveHold) {
       status = { label: "On Hold", tone: "red", reason: "Active hold on SAP record" };
+    } else if (a.needsNewPTDueToInactivity) {
+      status = {
+        label: "New PT Required (6M+ Gap)",
+        tone: "red",
+        reason: `Last attended course ended on ${fmtDate(a.lastAttendedEndDate)} (${a.monthsSinceLastCourseEnd} months ago — 6+ months inactivity)`,
+      };
     } else if (a.activeBookings.length) {
       status = { label: "Active", tone: "green", reason: "Has a current booking" };
     } else if (a.completedCourses.length) {
@@ -296,6 +312,13 @@
         tone: "red",
         fee: KB.PRICING.placementTestFee,
         detail: `${egp(KB.PRICING.placementTestFee)} · did not pass the previous placement test — retest needed`,
+      };
+    } else if (a.needsNewPTDueToInactivity) {
+      pt = {
+        label: "New PT Required (6M+ Gap)",
+        tone: "red",
+        fee: KB.PRICING.placementTestFee,
+        detail: `${egp(KB.PRICING.placementTestFee)} · Last attended course ended on ${fmtDate(a.lastAttendedEndDate)} (${a.monthsSinceLastCourseEnd} months ago — 6+ months gap)`,
       };
     } else if (a.hasCompletedPTWithoutLevel) {
       pt = {
@@ -408,6 +431,11 @@
       },
       sibling: { eligible: siblingEligible, reason: siblingReason },
       lastCourse,
+      needsNewPTDueToInactivity: Boolean(a.needsNewPTDueToInactivity),
+      lastAttendedCourse: a.lastAttendedCourse || lastCourse || null,
+      lastAttendedEndDate: a.lastAttendedEndDate || null,
+      monthsSinceLastCourseEnd: a.monthsSinceLastCourseEnd,
+      daysSinceLastCourseEnd: a.daysSinceLastCourseEnd,
       balance: profile.accountBalance || {
         open: 0,
         debit: 0,
@@ -440,5 +468,5 @@
   }
 
   // ---- Message builders -----------------------------------------------------
-  global.UIKit = { html, Icon, egp, fmtDate, timeAgo, bookingDates, bookingStatusTone, isConsultation, deriveStudent, breakdown };
+  global.UIKit = { html, Icon, egp, fmtDate, timeAgo, bookingDates, bookingStatusTone, isConsultation, isWaitlistBooking, deriveStudent, breakdown };
 })(window);

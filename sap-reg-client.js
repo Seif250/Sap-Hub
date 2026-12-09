@@ -893,7 +893,119 @@
     };
   }
 
-  let lastVListHeaderMap = {};
+  const DEFAULT_VLIST_HEADER_MAP = {
+    className: 0,
+    startDate: 1,
+    endDate: 2,
+    location: 3,
+    academicLevel: 4,
+    year: 5,
+    session: 6,
+    remainCap: 7,
+    optCap: 8,
+    maxCap: 9,
+    remainOptCap: 10,
+    eventType: 11,
+  };
+  let lastVListHeaderMap = { ...DEFAULT_VLIST_HEADER_MAP };
+
+  function parseSapIntCapacity(raw) {
+    if (raw === null || raw === undefined) return null;
+    const s = String(raw).trim();
+    if (!s || s === "—" || s === "-" || /n\/?a/i.test(s)) return null;
+    const withoutDec = s.replace(/[.,]\d{1,2}$/, "");
+    const cleanDigits = withoutDec.replace(/[.\s]/g, "");
+    const m = cleanDigits.match(/^-?\d+/);
+    return m ? parseInt(m[0], 10) : null;
+  }
+
+  function extractSapCellText(cellHtml) {
+    if (!cellHtml) return "";
+    const noHidden = String(cellHtml).replace(/<span[^>]*class="[^"]*pseudoHidden[^"]*"[^>]*>[\s\S]*?<\/span>/gi, " ");
+    const inp = noHidden.match(/<input[^>]+value="([^"]*)"/i);
+    if (inp && inp[1]) return cleanSapCellText(inp[1]);
+    const stripped = cleanSapCellText(noHidden.replace(/<[^>]+>/g, " "));
+    if (stripped) return stripped;
+    const lsM = noHidden.match(/lsdata='([^']*)'/i) || noHidden.match(/lsdata="([^"]*)"/i);
+    if (lsM) {
+      const capM = lsM[1].match(/"[01]":"([^"]+)"/);
+      if (capM && capM[1] && !/^(?:true|false|NONE)$/i.test(capM[1])) {
+        return cleanSapCellText(capM[1]);
+      }
+    }
+    return "";
+  }
+
+  function parseVListHeaders(rawXml) {
+    const unescaped = String(rawXml || "")
+      .replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+      .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    const dec = decodeHtmlEntities(unescaped);
+
+    const thStarts = Array.from(dec.matchAll(/<th\b[^>]*\bsubct="HC"[^>]*>/gi));
+    if (thStarts.length === 0) return lastVListHeaderMap;
+
+    let curMap = {};
+    let dataIdx = 0;
+    let hasVListHint = false;
+    let bestMap = null;
+
+    for (let i = 0; i < thStarts.length; i++) {
+      const start = thStarts[i].index;
+      const nextStart = i + 1 < thStarts.length ? thStarts[i + 1].index : dec.length;
+      const closeIdx = dec.indexOf("</th>", start);
+      const end = closeIdx !== -1 && closeIdx < nextStart ? closeIdx + 5 : nextStart;
+      const thHtml = dec.slice(start, end);
+
+      if (/LIST_VIEW\.(?:TAC_FPM_CE|SM_SHORT_FPM_CE|BOOKING_TYPE_FPM_CE|SMSTATUST_FPM_CE)/i.test(thHtml)) {
+        curMap = {};
+        dataIdx = 0;
+        hasVListHint = false;
+        continue;
+      }
+      if (/SELECTIONCOLUMN|SELECTION_TOGGLE|ARIA_ST_SCOL/i.test(thHtml)) {
+        if (hasVListHint && Object.keys(curMap).length >= 4) {
+          bestMap = { ...curMap };
+        }
+        curMap = {};
+        dataIdx = 0;
+        hasVListHint = false;
+        continue;
+      }
+
+      if (/V_LIST\./i.test(thHtml)) hasVListHint = true;
+      const lsCapM = thHtml.match(/lsdata='[^']*"1":"([^"]+)"/i);
+      const capTxt = lsCapM ? lsCapM[1] : "";
+      const strippedTxt = cleanSapCellText(
+        thHtml
+          .replace(/<span[^>]*class="[^"]*pseudoHidden[^"]*"[^>]*>[\s\S]*?<\/span>/gi, " ")
+          .replace(/<[^>]+>/g, " ")
+      );
+      const combined = `${capTxt} ${strippedTxt} ${thHtml}`;
+
+      if (/V_LIST\.E_STEXT|\bClass\b|Class\s*Desc/i.test(combined) && curMap.className === undefined) curMap.className = dataIdx;
+      else if (/V_LIST\.EV_BEGDA|Start\s*Date|Class\s*start/i.test(combined) && curMap.startDate === undefined) curMap.startDate = dataIdx;
+      else if (/V_LIST\.EV_ENDDA|End\s*Date|Class\s*end/i.test(combined) && curMap.endDate === undefined) curMap.endDate = dataIdx;
+      else if (/V_LIST\.F_SHORT|\bLocation\b|\bRoom\b/i.test(combined) && curMap.location === undefined) curMap.location = dataIdx;
+      else if (/V_LIST\.SM_LEVEL|Academic\s*Level|Sub[\s-]*level/i.test(combined) && curMap.academicLevel === undefined) curMap.academicLevel = dataIdx;
+      else if (/V_LIST\.PERYR|Academic\s*Year|\bYear\b/i.test(combined) && curMap.year === undefined) curMap.year = dataIdx;
+      else if (/V_LIST\.PERIT|Academic\s*Session|\bSession\b|\bPeriod\b/i.test(combined) && curMap.session === undefined) curMap.session = dataIdx;
+      else if (/V_LIST\.CAPA_REMAIN|Remain\.\s*capacity|Free\s*Cap|Avail.*Cap|Available\s*Seats/i.test(combined) && curMap.remainCap === undefined) curMap.remainCap = dataIdx;
+      else if (/V_LIST\.CAPA_OPTIMUM|Opt\.\s*capacity/i.test(combined) && curMap.optCap === undefined) curMap.optCap = dataIdx;
+      else if (/V_LIST\.CAPA_MAXIMUM|Max\.\s*capacity/i.test(combined) && curMap.maxCap === undefined) curMap.maxCap = dataIdx;
+      else if (/V_LIST\.REMAIN_OPT_CAPA|Remain\.?\s*Opt/i.test(combined) && curMap.remainOptCap === undefined) curMap.remainOptCap = dataIdx;
+      else if (/V_LIST\.D_STEXT|Event\s*type|Event\s*Pkg/i.test(combined) && curMap.eventType === undefined) curMap.eventType = dataIdx;
+      dataIdx++;
+    }
+
+    if (hasVListHint && Object.keys(curMap).length >= 4) {
+      bestMap = { ...curMap };
+    }
+    if (bestMap) {
+      lastVListHeaderMap = bestMap;
+    }
+    return lastVListHeaderMap;
+  }
 
   function parseRegistrationClasses(rawXml) {
     const unescaped = String(rawXml || "")
@@ -901,67 +1013,56 @@
       .replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
     const dec = decodeHtmlEntities(unescaped);
 
+    parseVListHeaders(dec);
+
     const classes = [];
     const tableId = findVListTableId(dec) || "WD0592";
 
-    // Discover V_LIST column header positions (persisted across vertical scroll delta updates)
-    const hdrTblRe = new RegExp(`<table[^>]*id="${tableId}-mrss-hdr-none-content"[^>]*>([\\s\\S]*?)<\\/table>`, "i");
-    const hdrM = dec.match(hdrTblRe) || dec.match(/<table[^>]*-mrss-hdr-none-content"[^>]*>([\s\S]*?)<\/table>/i);
-    if (hdrM && hdrM[1] && !/LIST_VIEW\.TAC_FPM_CE/i.test(hdrM[1])) {
-      const thMatches = Array.from(hdrM[1].matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/gi));
-      if (thMatches.length >= 4) {
-        const nextMap = {};
-        thMatches.forEach((tm, idx) => {
-          const fullTh = tm[0];
-          const txt = cleanSapCellText(tm[1].replace(/<[^>]+>/g, " "));
-          const combined = `${txt} ${fullTh}`;
-          if (/E_STEXT_E|^Class\b|Class\s*Desc/i.test(combined) && nextMap.className === undefined) nextMap.className = idx;
-          else if (/EV_BEGDA_E|Start\s*Date|\bBegin\b/i.test(combined) && nextMap.startDate === undefined) nextMap.startDate = idx;
-          else if (/EV_ENDDA_E|End\s*Date|\bEnd\b/i.test(combined) && nextMap.endDate === undefined) nextMap.endDate = idx;
-          else if (/F_SHORT_E|\bLocation\b|\bRoom\b/i.test(combined) && nextMap.location === undefined) nextMap.location = idx;
-          else if (/SM_LEVEL|Academic\s*Level|\bLevel\b|Sub[\s-]*level/i.test(combined) && nextMap.academicLevel === undefined) nextMap.academicLevel = idx;
-          else if (/PERYR_E|Academic\s*Year|\bYear\b/i.test(combined) && nextMap.year === undefined) nextMap.year = idx;
-          else if (/PERIT_E|Academic\s*Session|\bSession\b|\bPeriod\b/i.test(combined) && nextMap.session === undefined) nextMap.session = idx;
-          else if (/CAPA_REMAIN|Remain|Free\s*Cap|Avail.*Cap|Available\s*Seats|\bSeats\b/i.test(combined) && nextMap.remainCap === undefined) nextMap.remainCap = idx;
-          else if (/CAPA_MAX|Max.*Cap/i.test(combined) && nextMap.maxCap === undefined) nextMap.maxCap = idx;
-          else if (/D_STEXT_E|Event\s*type|Event\s*Pkg|Package|Lessons?|Lectures?|Sessions?/i.test(combined) && nextMap.eventType === undefined) nextMap.eventType = idx;
-        });
-        if (Object.keys(nextMap).length >= 3) {
-          lastVListHeaderMap = nextMap;
-        }
-      }
-    }
-
-    const rowRegex = /<tr[^>]+rr="(\d+)"[^>]*>([\s\S]*?)<\/tr>/gi;
-    let rm;
-    while ((rm = rowRegex.exec(dec)) !== null) {
-      const rr = parseInt(rm[1], 10);
+    // Slice rows cleanly using top-level <tr ... rr="N"> boundaries so nested <table ct="GL"><tr>...</tr></table> NEVER truncates a row!
+    const rowStarts = Array.from(dec.matchAll(/<tr\b[^>]*\brr="(\d+)"[^>]*>/gi));
+    for (let rIdx = 0; rIdx < rowStarts.length; rIdx++) {
+      const rr = parseInt(rowStarts[rIdx][1], 10);
       if (!rr || rr < 1) continue;
-      const rowTag = rm[0];
+      const startPos = rowStarts[rIdx].index;
+      const nextRowPos = rIdx + 1 < rowStarts.length ? rowStarts[rIdx + 1].index : dec.length;
+      const tailSlice = dec.slice(startPos, nextRowPos);
+      const endBoundaryM = tailSlice.match(/<\/content>|\]\]><\/content>|<tr\b[^>]*\brt="3"|<div\b[^>]*id="WD[0-9A-F]+-scroll/i);
+      const rowFull = endBoundaryM ? tailSlice.slice(0, endBoundaryM.index) : tailSlice;
+      const rowTag = rowStarts[rIdx][0];
       if (/LIST_VIEW\./i.test(rowTag)) continue;
-      const rowHtml = rm[2];
-      if (/LIST_VIEW\.TAC_FPM_CE|LIST_VIEW\.SM_SHORT_FPM_CE/i.test(rowHtml)) continue;
+      const rowHtml = rowFull.slice(rowTag.length);
+      if (/LIST_VIEW\.TAC_FPM_CE|LIST_VIEW\.SM_SHORT_FPM_CE|LIST_VIEW\.BOOKING_TYPE_FPM_CE/i.test(rowHtml)) continue;
 
       const rowTblM = rowTag.match(/id="(WD[0-9A-F]+)-mrss-cont/i);
       const rowTableId = rowTblM ? rowTblM[1] : tableId;
 
-      // Extract ordered data cells (td[subct="STC"]) for reliable header-index fallback & full row scanning
-      const stcCells = Array.from(rowHtml.matchAll(/<td\b[^>]*\bsubct="STC"[^>]*>([\s\S]*?)<\/td>/gi)).map((m) => {
-        const cellInner = m[1];
-        const inp = cellInner.match(/<input[^>]+value="([^"]*)"/i);
-        if (inp && inp[1]) return cleanSapCellText(inp[1]);
-        return cleanSapCellText(cellInner.replace(/<[^>]+>/g, " "));
+      // Slice <td subct="STC"> cells using top-level STC/SC boundaries so nested <td ct="GLC"> never truncates a cell!
+      const stcStarts = Array.from(rowHtml.matchAll(/<td\b[^>]*\bsubct="STC"[^>]*>/gi));
+      const anyCellStarts = Array.from(rowHtml.matchAll(/<td\b[^>]*\bsubct="(?:STC|SC)"[^>]*>/gi));
+      const stcCellObjs = stcStarts.map((m) => {
+        const cStart = m.index;
+        const nextCell = anyCellStarts.find((ac) => ac.index > cStart);
+        const cEnd = nextCell ? nextCell.index : rowHtml.length;
+        const cellRaw = rowHtml.slice(cStart, cEnd);
+        return {
+          raw: cellRaw,
+          text: extractSapCellText(cellRaw),
+        };
       });
+      const stcCells = stcCellObjs.map((c) => c.text);
 
       const getField = (hintCode, colKey) => {
+        const baseCode = String(hintCode || "").replace(/_EC?$/, "");
+        if (baseCode) {
+          const cellHintRe = new RegExp(`V_LIST\\.${baseCode}(?:_EC|_E)?(?:\\.\\d+)?\\b`, "i");
+          const matchedCell = stcCellObjs.find((c) => cellHintRe.test(c.raw));
+          if (matchedCell && matchedCell.text) return matchedCell.text;
+        }
         const tdRe = new RegExp(`<td[^>]*V_LIST\\.${hintCode}[^>]*>([\\s\\S]*?)<\\/td>`, "i");
         const tdM = rowHtml.match(tdRe);
         if (tdM) {
-          const content = tdM[1];
-          const inpM = content.match(/<input[^>]+value="([^"]*)"/i);
-          if (inpM) return cleanSapCellText(inpM[1]);
-          const stripped = cleanSapCellText(content.replace(/<[^>]+>/g, " "));
-          if (stripped && stripped !== "&nbsp;") return stripped;
+          const extracted = extractSapCellText(tdM[1]);
+          if (extracted && extracted !== "&nbsp;") return extracted;
         }
         const reTag = new RegExp(`V_LIST\\.${hintCode}[^>]*>([\\s\\S]*?)<\\/(?:span|div|a)`, "i");
         const mTag = rowHtml.match(reTag);
@@ -990,8 +1091,11 @@
       let academicLevel = getField("SM_LEVEL_E", "academicLevel") || getField("SM_LEVEL_STEXT_E");
       const year = getField("PERYR_E", "year");
       const session = getField("PERIT_E", "session");
-      const remainCapRaw = getField("CAPA_REMAIN_E", "remainCap") || getField("FREE_CAPA_E");
-      const optCapRaw = getField("CAPA_OPTIMUM_E");
+      const remainCapRaw =
+        getField("CAPA_REMAIN_E", "remainCap") ||
+        getField("REMAIN_OPT_CAPA_E", "remainOptCap") ||
+        getField("FREE_CAPA_E");
+      const optCapRaw = getField("CAPA_OPTIMUM_E", "optCap");
       const maxCapRaw = getField("CAPA_MAXIMUM_E", "maxCap");
       let eventType = getField("D_STEXT_E", "eventType") || getField("D_SHORT_E");
 
@@ -1016,9 +1120,9 @@
       const anyTdMatch = rowHtml.match(/<td[^>]+id="(WD[0-9A-F]+)"/i);
       const triggerCellId = (scMatch && scMatch[1]) || (stcMatch && stcMatch[1]) || (anyTdMatch && anyTdMatch[1]) || "";
 
-      const hasRemainCap = remainCapRaw !== "" && remainCapRaw !== null && remainCapRaw !== undefined;
-      const remainCap = hasRemainCap ? (parseInt(String(remainCapRaw).replace(/\./g, ""), 10) || 0) : null;
-      const maxCap = parseInt(String(maxCapRaw || "0").replace(/\./g, ""), 10) || 0;
+      const remainCap = parseSapIntCapacity(remainCapRaw);
+      const optCap = parseSapIntCapacity(optCapRaw);
+      const maxCap = parseSapIntCapacity(maxCapRaw) || 0;
       const schedInfo = parseClassScheduleInfo(className, session);
 
       classes.push({
@@ -1043,10 +1147,10 @@
         year,
         session,
         remainCapacity: remainCap !== null ? remainCap : 0,
-        remainCapacityFormatted: remainCapRaw || "0",
+        remainCapacityFormatted: remainCap !== null ? String(remainCap) : "0",
         remainingCapacityNum: remainCap,
-        remainingCapacity: remainCapRaw || "—",
-        optCapacity: optCapRaw || "",
+        remainingCapacity: remainCap !== null ? String(remainCap) : "—",
+        optCapacity: optCap !== null ? String(optCap) : "",
         maxCapacity: maxCap,
         eventType,
         lessonCount,
@@ -1071,14 +1175,21 @@
     return messages;
   }
 
-  function isPrebookedBooking(b) {
+  function isWaitlistBooking(b) {
     if (!b) return false;
+    const t = String(b.bookingType || "").trim();
+    const s = String(b.status || b.bookingStatus || "").trim();
+    return /wait(?:ing)?[\s\-_]*list|\bwaitlist/i.test(t) || /wait(?:ing)?[\s\-_]*list|\bwaitlist/i.test(s);
+  }
+
+  function isPrebookedBooking(b) {
+    if (!b || isWaitlistBooking(b)) return false;
     const s = String(b.status || b.bookingStatus || "").trim();
     return /prebook/i.test(s) && !/cancel/i.test(s);
   }
 
   function isBookedBooking(b) {
-    if (!b) return false;
+    if (!b || isWaitlistBooking(b)) return false;
     const s = String(b.status || b.bookingStatus || "").trim();
     if (/cancel/i.test(s)) return false;
     return /booked|completed|confirmed|registered|active|success/i.test(s);
@@ -1348,7 +1459,7 @@
     const rawCandidates = bookings.filter((b) => {
       if (!b || !isCancelled(b) || isConsultation(b)) return false;
       // Exclude explicit waiting list cancellations if marked
-      if (/wait\s*list/i.test(String(b.bookingType || ""))) return false;
+      if (isWaitlistBooking(b)) return false;
       // Exclude if same term/class is already actively booked
       if (isTermAlreadyBooked(b, bookings)) return false;
 
@@ -2236,6 +2347,7 @@
     parseClassScheduleInfo,
     resolveSapCourseForLevel,
     parseRegistrationControls,
+    parseVListHeaders,
     parseRegistrationClasses,
     parseSapMessages,
     parseExistingRegistrationsList,
@@ -2248,6 +2360,7 @@
     getAgentReservationBatch,
     isPrebookedBooking,
     isBookedBooking,
+    isWaitlistBooking,
     isActiveBooking,
     extractBookingTermKey,
     isSameTermBooking,

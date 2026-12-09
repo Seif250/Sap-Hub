@@ -398,6 +398,7 @@
     const popRes = await proxy({ url: contextUrl, method: "POST", cookie, body: postRegBody(secureId, addResQueue) });
     if (!popRes.ok || !popRes.body) throw new Error("Could not open Course Search popup in SAP.");
     cookie = SAP.mergeCookies(cookie, popRes.setCookie);
+    if (SAP.parseVListHeaders) SAP.parseVListHeaders(popRes.body);
     const popCtl = SAP.parseRegistrationControls(popRes.body);
     ctl = mergeRegControls(ctl, popCtl);
     if (ctl.guardiansList && ctl.guardiansList.length > 0) {
@@ -841,10 +842,10 @@
     if (/\b(LTWT|Timmy|Owls|Ducks|EY[1-3]?|Early\s*Years)\b/i.test(cls)) return "LTWT";
     const ppM = cls.match(/\b(?:PriPlus|Primary\s*Plus\s*)(\d)\b/i);
     if (ppM) return `PP${ppM[1]}`;
-    const secM = cls.match(/\b(?:SecPlus|Secondary\s*Plus\s*)([A-C][12](?:\.[12])?)\b/i);
-    if (secM) return `S${secM[1].toUpperCase()}`;
-    const usM = cls.match(/\b(?:Upper\s*Sec(?:ondary)?|US\s*)([A-C][12](?:\.[12])?)\b/i);
+    const usM = cls.match(/\b(?:USecPlus|Upper\s*Sec(?:ondary)?(?:\s*Plus)?|Upp\.?\s*Sec\.?(?:\s*Plus)?|US)\s*([A-C][12](?:\.[12])?)\b/i);
     if (usM) return `US${usM[1].toUpperCase()}`;
+    const secM = cls.match(/\b(?:SecPlus|Secondary\s*Plus\s*|L?Sec)\s*([A-C][12](?:\.[12])?)\b/i);
+    if (secM) return `S${secM[1].toUpperCase()}`;
     const pstM = cls.match(/\b(?:Starter|PSt)\s*([AB])\b/i);
     if (pstM) return `PSt${pstM[1].toUpperCase()}`;
     return "BCE";
@@ -2439,12 +2440,193 @@
     });
   }
 
+  /**
+   * Read-only live SAP seat availability check for an existing booking (Waitlist / Prebooked / Cancelled / Booked).
+   * Queries V_LIST via Add Reservation (and Add Waitlist fallback) under withRegLock and ALWAYS releases EZ_COURSE_REG in finally.
+   */
+  function checkClassSeatAvailability({ studentId, booking, forceRefresh = false, onStep }) {
+    return withRegLock(async () => {
+      const cleanId = String(studentId || "").padStart(10, "0");
+      if (!cleanId || cleanId === "0000000000") throw new Error("Invalid Student ID.");
+      if (!booking) throw new Error("Missing booking record.");
+
+      const combined = `${booking.courseCode || ""} ${booking.courseDescription || ""} ${booking.className || ""} ${booking.teachingCentre || ""}`;
+      const centreKey = deduceCentreKeyFromClassOrBranch(combined, "05001351");
+      const centreObj = (SAP.TEACHING_CENTRES || []).find((c) => c.key === centreKey) || { code: "AGU", key: centreKey };
+      const prefix = centreObj.code || "AGU";
+
+      let courseCode = String(booking.courseCode || "").trim();
+      if (!courseCode || /\.{2,}$|…$/.test(courseCode) || !courseCode.includes("-")) {
+        const suffix = deduceItemCourseSuffix({ className: `${booking.className || ""} ${booking.courseDescription || ""}`, _courseCode: "" });
+        courseCode = `${prefix}-${suffix}`;
+      }
+
+      const sessionYearM = String(booking.session || "").match(/\b(20\d{2})\b/);
+      const year = sessionYearM ? sessionYearM[1] : String(new Date().getFullYear());
+      const isAdult = /AD\s*Beg|\bBCE\b|IELTS/i.test(combined);
+      const targetSched = SAP.parseClassScheduleInfo(booking.className || "", booking.session || "");
+      const normCls = (s) =>
+        String(SAP.formatClassTime24h ? SAP.formatClassTime24h(s) : s || "")
+          .replace(/\.{2,}$|…$/, "")
+          .replace(/[\s\-_/–—\(\):]+/g, "")
+          .toLowerCase();
+      const bClsNorm = normCls(booking.className || "");
+
+      const matchTargetClass = (list) => {
+        if (!Array.isArray(list) || list.length === 0) return null;
+        let best = null;
+        let bestSc = 0;
+        for (const c of list) {
+          const cNorm = normCls(c.className || "");
+          let sc = 0;
+          if (bClsNorm && cNorm) {
+            if (bClsNorm === cNorm) sc += 120;
+            else if (cNorm.startsWith(bClsNorm) || bClsNorm.startsWith(cNorm)) sc += 90;
+            else if (cNorm.includes(bClsNorm) || bClsNorm.includes(cNorm)) sc += 70;
+          }
+          if (targetSched.termText && c.termText && targetSched.termText === c.termText) sc += 30;
+          if (targetSched.daysText && c.daysText && targetSched.daysText.toLowerCase() === c.daysText.toLowerCase()) sc += 25;
+          if (targetSched.timeRange24h && c.timeRange24h && targetSched.timeRange24h === c.timeRange24h) sc += 35;
+          if (booking.actualStartDate && c.startDate === booking.actualStartDate) sc += 25;
+          if (sc > bestSc && sc >= 65) {
+            bestSc = sc;
+            best = c;
+          }
+        }
+        return best;
+      };
+
+      const decorateClass = (c) => ({
+        ...c,
+        _courseCode: courseCode,
+        _centreKey: centreKey,
+        _centreName: centreObj.shortName || booking.teachingCentre || "",
+        location: c.location || centreObj.name || booking.teachingCentre || "",
+      });
+
+      const subFilter = extractClassSearchHint(booking.className || "");
+      try {
+        onStep && onStep(`Checking live seats in SAP (${courseCode} · ${year})…`);
+        let res = await searchAvailableClasses({
+          studentId: cleanId,
+          centreKey,
+          courseCode,
+          year,
+          subLevelFilter: subFilter,
+          bookingAction: "reservation",
+          isAdult,
+          forceRefresh,
+          onStep,
+        });
+
+        let classes = Array.isArray(res && res.classes) ? res.classes : [];
+        let hit = matchTargetClass(classes);
+
+        // Retry with deduced full suffix if SAP Booking History truncated courseCode (e.g. OCT-USB1 -> OCT-USB1.2)
+        if (!hit && classes.length === 0) {
+          const deducedCode = `${prefix}-${deduceItemCourseSuffix({ className: booking.className || "" })}`;
+          if (deducedCode && deducedCode !== courseCode) {
+            courseCode = deducedCode;
+            res = await searchAvailableClasses({
+              studentId: cleanId,
+              centreKey,
+              courseCode,
+              year,
+              subLevelFilter: subFilter,
+              bookingAction: "reservation",
+              isAdult,
+              forceRefresh: true,
+              onStep,
+            });
+            classes = Array.isArray(res && res.classes) ? res.classes : [];
+            hit = matchTargetClass(classes);
+          }
+        }
+
+        const sameTermAlternatives = classes
+          .filter((c) => c !== hit && c.remainCapacity > 0 && (!targetSched.termText || !c.termText || c.termText === targetSched.termText))
+          .slice(0, 5)
+          .map(decorateClass);
+
+        if (hit) {
+          const rem = Number(hit.remainCapacity) || 0;
+          const maxCap = Number(hit.maxCapacity) || 0;
+          return {
+            ok: true,
+            status: rem > 0 ? "available" : "full",
+            available: rem > 0,
+            remainingSeats: rem,
+            maxCapacity: maxCap,
+            optCapacity: hit.optCapacity || "",
+            courseCode,
+            matchedClass: decorateClass(hit),
+            alternatives: sameTermAlternatives,
+            checkedAt: new Date(),
+          };
+        }
+
+        // Check Waitlist list to confirm if class is simply full (0 seats, waitlist-only)
+        onStep && onStep(`Checking SAP waitlist for ${booking.className || courseCode}…`);
+        const wlRes = await searchAvailableClasses({
+          studentId: cleanId,
+          centreKey,
+          courseCode,
+          year,
+          subLevelFilter: subFilter,
+          bookingAction: "waitlist",
+          isAdult,
+          forceRefresh,
+          onStep,
+        }).catch(() => null);
+        const wlClasses = Array.isArray(wlRes && wlRes.classes) ? wlRes.classes : [];
+        const wlHit = matchTargetClass(wlClasses);
+        if (wlHit) {
+          return {
+            ok: true,
+            status: "full",
+            available: false,
+            remainingSeats: 0,
+            maxCapacity: Number(wlHit.maxCapacity) || 0,
+            optCapacity: wlHit.optCapacity || "",
+            courseCode,
+            matchedClass: decorateClass(wlHit),
+            alternatives: sameTermAlternatives,
+            checkedAt: new Date(),
+          };
+        }
+
+        // Determine if class already ended or simply isn't open for booking
+        const sessEndM = String(booking.session || "").match(/\d{2}\.\d{2}\.\d{4}\s+(\d{2})\.(\d{2})\.(\d{4})/);
+        let isPast = false;
+        if (sessEndM) {
+          const endDt = new Date(parseInt(sessEndM[3], 10), parseInt(sessEndM[2], 10) - 1, parseInt(sessEndM[1], 10));
+          isPast = !isNaN(endDt.getTime()) && endDt.getTime() < Date.now() - 24 * 60 * 60 * 1000;
+        }
+        return {
+          ok: true,
+          status: isPast ? "ended" : "not_open",
+          available: false,
+          remainingSeats: 0,
+          maxCapacity: 0,
+          optCapacity: "",
+          courseCode,
+          matchedClass: null,
+          alternatives: sameTermAlternatives,
+          checkedAt: new Date(),
+        };
+      } finally {
+        await releaseRegistrationSession().catch(() => { });
+      }
+    });
+  }
+
   Object.assign(global.SapService, {
     searchAvailableClasses,
     searchAllBranchesSchedules,
     bookClassInSap,
     releaseRegistrationSession,
     fetchRegistrationRowDetails,
+    checkClassSeatAvailability,
     groupClassesForBooking: (items, defaultCentreKey) => groupClassesForBooking(items, defaultCentreKey),
     deduceCentreKeyFromClassOrBranch: (className, fallbackKey) => deduceCentreKeyFromClassOrBranch(className, fallbackKey),
     getCachedGuardians: (studentId) =>

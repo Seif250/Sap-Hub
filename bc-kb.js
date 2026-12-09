@@ -181,12 +181,16 @@
     { id: "up-pp6", name: "UP Primary Plus 6", ageGroupId: "upper-primary", ageGroupName: "Upper Primary (9–11 yrs)", minAge: 9, maxAge: 11, termsToComplete: "4 terms", summerMapping: "UP Whales", ptRequired: true },
     { id: "sec-a1", name: "Secondary Plus A1", ageGroupId: "lower-secondary", ageGroupName: "Lower Secondary (12–14 yrs)", minAge: 12, maxAge: 14, termsToComplete: "4 terms", summerMapping: "Secondary Elementary", ptRequired: true },
     { id: "sec-a2", name: "Secondary Plus A2", ageGroupId: "lower-secondary", ageGroupName: "Lower Secondary (12–14 yrs)", minAge: 12, maxAge: 14, termsToComplete: "4 terms", summerMapping: "Secondary Pre Int", ptRequired: true },
-    { id: "sec-b1-2", name: "Secondary Plus B1.2", ageGroupId: "lower-secondary", ageGroupName: "Lower Secondary (12–14 yrs)", minAge: 12, maxAge: 14, termsToComplete: "4 terms", summerMapping: "Secondary Intermediate+", ptRequired: true },
-    { id: "sec-b2-2", name: "Secondary Plus B2.2", ageGroupId: "lower-secondary", ageGroupName: "Lower Secondary (12–14 yrs)", minAge: 12, maxAge: 14, termsToComplete: "4 terms", summerMapping: "Secondary Intermediate+", ptRequired: true },
+    { id: "sec-b1-1", name: "Secondary Plus B1.1", ageGroupId: "lower-secondary", ageGroupName: "Lower Secondary (12–14 yrs)", minAge: 12, maxAge: 14, termsToComplete: "4 terms B1.1 + 4 terms B1.2 (8 total)", summerMapping: "Secondary Intermediate+", ptRequired: true },
+    { id: "sec-b1-2", name: "Secondary Plus B1.2", ageGroupId: "lower-secondary", ageGroupName: "Lower Secondary (12–14 yrs)", minAge: 12, maxAge: 14, termsToComplete: "4 terms B1.1 + 4 terms B1.2 (8 total)", summerMapping: "Secondary Intermediate+", ptRequired: true },
+    { id: "sec-b2-1", name: "Secondary Plus B2.1", ageGroupId: "lower-secondary", ageGroupName: "Lower Secondary (12–14 yrs)", minAge: 12, maxAge: 14, termsToComplete: "4 terms B2.1 + 4 terms B2.2 (8 total)", summerMapping: "Secondary Intermediate+", ptRequired: true },
+    { id: "sec-b2-2", name: "Secondary Plus B2.2", ageGroupId: "lower-secondary", ageGroupName: "Lower Secondary (12–14 yrs)", minAge: 12, maxAge: 14, termsToComplete: "4 terms B2.1 + 4 terms B2.2 (8 total)", summerMapping: "Secondary Intermediate+", ptRequired: true },
     { id: "usec-a1", name: "Upper Secondary Plus A1", ageGroupId: "upper-secondary", ageGroupName: "Upper Secondary (15–17 yrs)", minAge: 15, maxAge: 17, termsToComplete: "4 terms", summerMapping: "US Elementary", ptRequired: true },
     { id: "usec-a2", name: "Upper Secondary Plus A2", ageGroupId: "upper-secondary", ageGroupName: "Upper Secondary (15–17 yrs)", minAge: 15, maxAge: 17, termsToComplete: "4 terms", summerMapping: "US Pre Intermediate+", ptRequired: true },
-    { id: "usec-b1-1", name: "Upper Secondary Plus B1.1", ageGroupId: "upper-secondary", ageGroupName: "Upper Secondary (15–17 yrs)", minAge: 15, maxAge: 17, termsToComplete: "4 terms", summerMapping: "US Intermediate+", ptRequired: true },
-    { id: "usec-b2-1", name: "Upper Secondary Plus B2.1", ageGroupId: "upper-secondary", ageGroupName: "Upper Secondary (15–17 yrs)", minAge: 15, maxAge: 17, termsToComplete: "4 terms", summerMapping: "US Intermediate+", ptRequired: true },
+    { id: "usec-b1-1", name: "Upper Secondary Plus B1.1", ageGroupId: "upper-secondary", ageGroupName: "Upper Secondary (15–17 yrs)", minAge: 15, maxAge: 17, termsToComplete: "4 terms B1.1 + 4 terms B1.2 (8 total)", summerMapping: "US Intermediate+", ptRequired: true },
+    { id: "usec-b1-2", name: "Upper Secondary Plus B1.2", ageGroupId: "upper-secondary", ageGroupName: "Upper Secondary (15–17 yrs)", minAge: 15, maxAge: 17, termsToComplete: "4 terms B1.1 + 4 terms B1.2 (8 total)", summerMapping: "US Intermediate+", ptRequired: true },
+    { id: "usec-b2-1", name: "Upper Secondary Plus B2.1", ageGroupId: "upper-secondary", ageGroupName: "Upper Secondary (15–17 yrs)", minAge: 15, maxAge: 17, termsToComplete: "4 terms B2.1 + 4 terms B2.2 (8 total)", summerMapping: "US Intermediate+", ptRequired: true },
+    { id: "usec-b2-2", name: "Upper Secondary Plus B2.2", ageGroupId: "upper-secondary", ageGroupName: "Upper Secondary (15–17 yrs)", minAge: 15, maxAge: 17, termsToComplete: "4 terms B2.1 + 4 terms B2.2 (8 total)", summerMapping: "US Intermediate+", ptRequired: true },
     { id: "usec-c1-1", name: "Upper Secondary Plus C1.1", ageGroupId: "upper-secondary", ageGroupName: "Upper Secondary (15–17 yrs)", minAge: 15, maxAge: 17, termsToComplete: "4 terms", summerMapping: "US C1", ptRequired: true },
   ];
 
@@ -489,14 +493,19 @@
     "UP Primary Plus 6": "Secondary Plus A1",
     "Secondary Plus A1": "Secondary Plus A2",
     "Secondary Plus A2": "Secondary Plus B1.2",
+    "Secondary Plus B1.1": "Secondary Plus B2.1",
     "Secondary Plus B1.2": "Secondary Plus B2.2",
+    "Secondary Plus B2.1": "Upper Secondary Plus C1.1",
     "Secondary Plus B2.2": "Upper Secondary Plus C1.1",
     "Upper Secondary Plus A1": "Upper Secondary Plus A2",
     "Upper Secondary Plus A2": "Upper Secondary Plus B1.1",
     "Upper Secondary Plus B1.1": "Upper Secondary Plus B2.1",
+    "Upper Secondary Plus B1.2": "Upper Secondary Plus B2.1",
     "Upper Secondary Plus B2.1": "Upper Secondary Plus C1.1",
+    "Upper Secondary Plus B2.2": "Upper Secondary Plus C1.1",
     "Lower Secondary Plus A1": "Secondary Plus A2",
     "Lower Secondary Plus A2": "Secondary Plus B1.2",
+    "Lower Secondary Plus B1.1": "Secondary Plus B2.1",
     "Lower Secondary Plus B1.2": "Secondary Plus B2.2",
     "Beginner A": "Beginner B",
     "Beginner B": "Beginner C",
@@ -1000,27 +1009,39 @@
     // Lower Secondary Plus A2 (Winter + Summer: Secondary Pre Int, Sec Pre-Int, SecPI, SEC-SA2, SecPlus A2)
     if (/\b(?:lower[\s-]*secondary[\s-]*plus[\s-]*a2|lower[\s-]*secondary[\s-]*a2|lsec(?:ondary)?[\s-]*plus[\s-]*a2|lsecplus[\s-]*a2|secondary[\s-]*plus[\s-]*a2|secplus[\s-]*a2|lsa2|sa2|sec[\s-]*pi|lower[\s-]*secondary[\s-]*pre[\s-]*int(?:ermediate)?(?:\+)?|secondary[\s-]*pre[\s-]*int(?:ermediate)?(?:\+)?|sec[\s-]*pre[\s-]*int(?:ermediate)?(?:\+)?)\b/i.test(s)) return "Secondary Plus A2";
 
+    // Upper Secondary Plus B2.2 (explicit .2 must come before generic B2 / B2.1)
+    if (/\b(?:upper[\s-]*secondary[\s-]*plus[\s-]*b2\.2|upp[\s.]*sec[\s.]*plus[\s-]*b2\.2|upper[\s-]*secondary[\s-]*b2\.2|usec(?:ondary)?[\s-]*plus[\s-]*b2\.2|usecplus[\s-]*b2\.2|usb2\.2|us[\s-]*b2\.2|usa[\s-]*b2\.2)\b/i.test(s)) return "Upper Secondary Plus B2.2";
+
     // Upper Secondary Plus B2.1
-    if (/\b(?:upper[\s-]*secondary[\s-]*plus[\s-]*b2(?:\.1)?|upper[\s-]*secondary[\s-]*b2(?:\.1)?|usec(?:ondary)?[\s-]*plus[\s-]*b2(?:\.1)?|usecplus[\s-]*b2(?:\.1)?|usb2(?:\.1)?|us[\s-]*b2(?:\.1)?|usa[\s-]*b2\.1)\b/i.test(s)) return "Upper Secondary Plus B2.1";
+    if (/\b(?:upper[\s-]*secondary[\s-]*plus[\s-]*b2(?:\.1)?|upp[\s.]*sec[\s.]*plus[\s-]*b2(?:\.1)?|upper[\s-]*secondary[\s-]*b2(?:\.1)?|usec(?:ondary)?[\s-]*plus[\s-]*b2(?:\.1)?|usecplus[\s-]*b2(?:\.1)?|usb2(?:\.1)?|us[\s-]*b2(?:\.1)?|usa[\s-]*b2\.1)\b/i.test(s)) return "Upper Secondary Plus B2.1";
+
+    // Upper Secondary Plus B1.2 (explicit .2 must come before generic B1 / B1.1)
+    if (/\b(?:upper[\s-]*secondary[\s-]*plus[\s-]*b1\.2|upp[\s.]*sec[\s.]*plus[\s-]*b1\.2|upper[\s-]*secondary[\s-]*b1\.2|usec(?:ondary)?[\s-]*plus[\s-]*b1\.2|usecplus[\s-]*b1\.2|usb1\.2|us[\s-]*b1\.2|usa[\s-]*b1\.2)\b/i.test(s)) return "Upper Secondary Plus B1.2";
 
     // Upper Secondary Plus B1.1
-    if (/\b(?:upper[\s-]*secondary[\s-]*plus[\s-]*b1(?:\.1)?|upper[\s-]*secondary[\s-]*b1(?:\.1)?|usec(?:ondary)?[\s-]*plus[\s-]*b1(?:\.1)?|usecplus[\s-]*b1(?:\.1)?|usb1(?:\.1)?|us[\s-]*b1(?:\.1)?|usa[\s-]*b1\.1)\b/i.test(s)) return "Upper Secondary Plus B1.1";
+    if (/\b(?:upper[\s-]*secondary[\s-]*plus[\s-]*b1(?:\.1)?|upp[\s.]*sec[\s.]*plus[\s-]*b1(?:\.1)?|upper[\s-]*secondary[\s-]*b1(?:\.1)?|usec(?:ondary)?[\s-]*plus[\s-]*b1(?:\.1)?|usecplus[\s-]*b1(?:\.1)?|usb1(?:\.1)?|us[\s-]*b1(?:\.1)?|usa[\s-]*b1\.1)\b/i.test(s)) return "Upper Secondary Plus B1.1";
 
     // Upper Secondary Summer: US Intermediate+ covers BOTH B1.1 & B2.1
     if (/\b(?:u?s[\s-]*int(?:ermediate)?(?:\+)?|usec[\s-]*int(?:ermediate)?(?:\+)?|upper[\s-]*secondary[\s-]*int(?:ermediate)?(?:\+)?)\b/i.test(s)) {
+      if (/\b(?:b2\.2)\b/i.test(ctx)) return "Upper Secondary Plus B2.2";
       if (/\b(?:b2\.1|b2)\b/i.test(ctx)) return "Upper Secondary Plus B2.1";
+      if (/\b(?:b1\.2)\b/i.test(ctx)) return "Upper Secondary Plus B1.2";
       return "Upper Secondary Plus B1.1";
     }
 
-    // Lower Secondary Plus B2.2
+    // Lower Secondary Plus B2.1 & B2.2
+    if (/\b(?:lower[\s-]*secondary[\s-]*plus[\s-]*b2\.1|lower[\s-]*secondary[\s-]*b2\.1|secondary[\s-]*plus[\s-]*b2\.1|lsecplus[\s-]*b2\.1|secplus[\s-]*b2\.1|l?sec[\s-]*b2\.1|l?sb2\.1)\b/i.test(s)) return "Secondary Plus B2.1";
     if (/\b(?:lower[\s-]*secondary[\s-]*plus[\s-]*b2(?:\.2)?|lower[\s-]*secondary[\s-]*b2(?:\.2)?|secondary[\s-]*plus[\s-]*b2(?:\.2)?|lsecplus[\s-]*b2(?:\.2)?|secplus[\s-]*b2(?:\.2)?|l?sec[\s-]*b2(?:\.2)?|l?sb2(?:\.2)?)\b/i.test(s)) return "Secondary Plus B2.2";
 
-    // Lower Secondary Plus B1.2
+    // Lower Secondary Plus B1.1 & B1.2
+    if (/\b(?:lower[\s-]*secondary[\s-]*plus[\s-]*b1\.1|lower[\s-]*secondary[\s-]*b1\.1|secondary[\s-]*plus[\s-]*b1\.1|lsecplus[\s-]*b1\.1|secplus[\s-]*b1\.1|l?sec[\s-]*b1\.1|l?sb1\.1)\b/i.test(s)) return "Secondary Plus B1.1";
     if (/\b(?:lower[\s-]*secondary[\s-]*plus[\s-]*b1(?:\.2)?|lower[\s-]*secondary[\s-]*b1(?:\.2)?|secondary[\s-]*plus[\s-]*b1(?:\.2)?|lsecplus[\s-]*b1(?:\.2)?|secplus[\s-]*b1(?:\.2)?|l?sec[\s-]*b1(?:\.2)?|l?sb1(?:\.2)?)\b/i.test(s)) return "Secondary Plus B1.2";
 
-    // Lower Secondary Summer: Secondary Intermediate+ covers BOTH B1.2 & B2.2
+    // Lower Secondary Summer: Secondary Intermediate+ covers BOTH B1 & B2
     if (/\b(?:sec(?:ondary)?[\s-]*int(?:ermediate)?(?:\+)?|lower[\s-]*secondary[\s-]*int(?:ermediate)?(?:\+)?)\b/i.test(s)) {
+      if (/\b(?:b2\.1)\b/i.test(ctx)) return "Secondary Plus B2.1";
       if (/\b(?:b2\.2|b2)\b/i.test(ctx)) return "Secondary Plus B2.2";
+      if (/\b(?:b1\.1)\b/i.test(ctx)) return "Secondary Plus B1.1";
       return "Secondary Plus B1.2";
     }
 
@@ -1038,10 +1059,12 @@
     const isUpper = (ageYears != null && ageYears >= 15) || /\b(?:upper|usec|us)\b/i.test(ctx);
     if (/^\s*a1\s*$/i.test(s)) return isUpper ? "Upper Secondary Plus A1" : "Secondary Plus A1";
     if (/^\s*a2\s*$/i.test(s)) return isUpper ? "Upper Secondary Plus A2" : "Secondary Plus A2";
-    if (/^\s*b1(?:\.1)?\s*$/i.test(s)) return isUpper ? "Upper Secondary Plus B1.1" : "Secondary Plus B1.2";
-    if (/^\s*b1\.2\s*$/i.test(s)) return "Secondary Plus B1.2";
-    if (/^\s*b2(?:\.1)?\s*$/i.test(s)) return isUpper ? "Upper Secondary Plus B2.1" : "Secondary Plus B2.2";
-    if (/^\s*b2\.2\s*$/i.test(s)) return "Secondary Plus B2.2";
+    if (/^\s*b1\.1\s*$/i.test(s)) return isUpper ? "Upper Secondary Plus B1.1" : "Secondary Plus B1.1";
+    if (/^\s*b1\.2\s*$/i.test(s)) return isUpper ? "Upper Secondary Plus B1.2" : "Secondary Plus B1.2";
+    if (/^\s*b1\s*$/i.test(s)) return isUpper ? "Upper Secondary Plus B1.1" : "Secondary Plus B1.2";
+    if (/^\s*b2\.1\s*$/i.test(s)) return isUpper ? "Upper Secondary Plus B2.1" : "Secondary Plus B2.1";
+    if (/^\s*b2\.2\s*$/i.test(s)) return isUpper ? "Upper Secondary Plus B2.2" : "Secondary Plus B2.2";
+    if (/^\s*b2\s*$/i.test(s)) return isUpper ? "Upper Secondary Plus B2.1" : "Secondary Plus B2.2";
     if (/^\s*c1(?:\.1)?\s*$/i.test(s)) return "Upper Secondary Plus C1.1";
 
     return null;
@@ -1106,6 +1129,13 @@
     }
 
     return { startDt, endDt, refDt, acadStartYear, academicYear, season, term };
+  }
+
+  function isWaitlistBooking(b) {
+    if (!b) return false;
+    const t = String(b.bookingType || "").trim();
+    const s = String(b.status || b.bookingStatus || "").trim();
+    return /wait(?:ing)?[\s\-_]*list|\bwaitlist/i.test(t) || /wait(?:ing)?[\s\-_]*list|\bwaitlist/i.test(s);
   }
 
   function countEffectiveSummerTerms(summerSet) {
@@ -1191,6 +1221,8 @@
       const status = String(b.status || "").trim();
       if (/ylcon|adcon|consultation|placement|\bpt\b/i.test(desc)) return;
       if (/cancel/i.test(status)) return;
+      // Waiting list registration means awaiting a seat — NOT an attended/confirmed class!
+      if (isWaitlistBooking(b)) return;
 
       const isPassed = /completed\s+with\s+success/i.test(status) ||
         (/complet/i.test(status) && !/fail|cancel|withdr/i.test(status));
@@ -1530,13 +1562,18 @@
       periodDescription = "Summer Camps (Jul – Aug)";
     }
 
-    // Parse all non-cancelled, non-consultation course bookings
+    // Parse all non-cancelled, non-consultation, non-waitlist course bookings
     const parsedRecords = [];
+    const waitlistRecords = [];
     bookings.forEach((b) => {
       const desc = `${b.courseCode || ""} ${b.courseDescription || ""} ${b.className || ""}`;
       if (/ylcon|adcon|consultation|placement|\bpt\b|assessment/i.test(desc)) return;
-      const status = String(b.status || "").toLowerCase();
+      const status = String(b.status || "").trim().toLowerCase();
       if (status.includes("cancel")) return;
+      if (isWaitlistBooking(b)) {
+        waitlistRecords.push(b);
+        return;
+      }
 
       const targetHint = profile && profile.level;
       const canonLevel = extractCanonicalLevel(desc, targetHint, currentAcademicAge) || extractCanonicalLevel(profile && profile.level, null, currentAcademicAge);
@@ -1545,7 +1582,7 @@
       const info = extractBookingDatesAndTerm(b);
       const bookDt = parseFlexibleDate(b.bookingDate);
       const actionDt = bookDt || info.startDt || info.refDt;
-      const isPrebooked = status.includes("prebook") || status.includes("reserv") || status.includes("wait");
+      const isPrebooked = status.includes("prebook") || status.includes("reserv");
       const isBooked = !isPrebooked && (status.includes("book") || status.includes("complet") || status === "");
 
       parsedRecords.push({
@@ -1560,19 +1597,21 @@
       });
     });
 
-    // Helper to align cross-age CEFR equivalent levels
+    // Helper to align cross-age CEFR equivalent levels while keeping .1/.2 distinction intact
     function alignLevelWithAge(lvl) {
       if (!lvl) return null;
       if (currentAcademicAge >= 15) {
         if (lvl === "Secondary Plus A1") return "Upper Secondary Plus A1";
         if (lvl === "Secondary Plus A2") return "Upper Secondary Plus A2";
-        if (lvl === "Secondary Plus B1.2") return "Upper Secondary Plus B1.1";
-        if (lvl === "Secondary Plus B2.2") return "Upper Secondary Plus B2.1";
+        if (lvl === "Secondary Plus B1.1") return "Upper Secondary Plus B1.1";
+        if (lvl === "Secondary Plus B1.2") return "Upper Secondary Plus B1.2";
+        if (lvl === "Secondary Plus B2.1") return "Upper Secondary Plus B2.1";
+        if (lvl === "Secondary Plus B2.2") return "Upper Secondary Plus B2.2";
       }
       return lvl;
     }
 
-    // Helper to match cross-age CEFR equivalent bookings (e.g. student aged up from Lower to Upper Secondary)
+    // Helper to match cross-age CEFR equivalent bookings (e.g. B1.1 + B1.2 belong to the B1 band!)
     function isMatchingLevel(recordLevel, tgtLevel) {
       if (!recordLevel || !tgtLevel) return false;
       if (recordLevel === tgtLevel) return true;
@@ -1581,10 +1620,14 @@
         "Upper Secondary Plus A1": "A1",
         "Secondary Plus A2": "A2",
         "Upper Secondary Plus A2": "A2",
+        "Secondary Plus B1.1": "B1",
         "Secondary Plus B1.2": "B1",
         "Upper Secondary Plus B1.1": "B1",
+        "Upper Secondary Plus B1.2": "B1",
+        "Secondary Plus B2.1": "B2",
         "Secondary Plus B2.2": "B2",
         "Upper Secondary Plus B2.1": "B2",
+        "Upper Secondary Plus B2.2": "B2",
         "Upper Secondary Plus C1.1": "C1",
       };
       return !!(cefrMap[recordLevel] && cefrMap[recordLevel] === cefrMap[tgtLevel]);
@@ -1702,6 +1745,18 @@
     const bookedTermsList = [];
     const termOccurrences = {};
 
+    // Dual-sublevel tracking for B1 (B1.1 + B1.2 = 8 terms) and B2 (B2.1 + B2.2 = 8 terms)
+    const bandMatch = String(targetLevel || "").match(/\b(B[12])(?:\.([12]))?\b/i);
+    const isDualBand = Boolean(bandMatch && /secondary/i.test(targetLevel));
+    const bandCode = isDualBand ? bandMatch[1].toUpperCase() : "";
+    const stagePrefix = /upper/i.test(targetLevel) ? "Upper Secondary Plus" : "Secondary Plus";
+    const part1FullName = isDualBand ? `${stagePrefix} ${bandCode}.1` : "";
+    const part2FullName = isDualBand ? `${stagePrefix} ${bandCode}.2` : "";
+    const part1WinterBooked = new Set();
+    const part1WinterProjected = new Set();
+    const part2WinterBooked = new Set();
+    const part2WinterProjected = new Set();
+
     levelRecords.forEach((r) => {
       const yr = r.academicYear || "Unknown";
       if (!byYear[yr]) {
@@ -1712,13 +1767,19 @@
           winterProjected: new Set(),
           summerBooked: new Set(),
           summerProjected: new Set(),
+          subLevels: new Set(),
           records: [],
         };
       }
       byYear[yr].records.push(r);
+      if (r.level) byYear[yr].subLevels.add(r.level);
+
+      const isPart1Rec = /\bB[12]\.1\b/i.test(r.level || "");
+      const isPart2Rec = /\bB[12]\.2\b/i.test(r.level || "");
 
       if (r.term) {
-        termOccurrences[r.term] = (termOccurrences[r.term] || 0) + 1;
+        const occKey = isDualBand && r.season !== "Summer" ? `${isPart1Rec ? `${bandCode}.1` : `${bandCode}.2`}-${r.term}` : r.term;
+        termOccurrences[occKey] = (termOccurrences[occKey] || 0) + 1;
         if (r.season === "Summer") {
           allSummerProjected.add(r.term);
           byYear[yr].summerProjected.add(r.term);
@@ -1732,9 +1793,17 @@
         } else {
           allWinterProjected.add(r.term);
           byYear[yr].winterProjected.add(r.term);
+          if (isDualBand) {
+            if (isPart1Rec) part1WinterProjected.add(r.term);
+            else if (isPart2Rec) part2WinterProjected.add(r.term);
+          }
           if (r.isBooked) {
             allWinterBooked.add(r.term);
             byYear[yr].winterBooked.add(r.term);
+            if (isDualBand) {
+              if (isPart1Rec) part1WinterBooked.add(r.term);
+              else if (isPart2Rec) part2WinterBooked.add(r.term);
+            }
             bookedTermsList.push(`${r.term} (${yr})`);
           } else if (r.isPrebooked) {
             prebookedTermsList.push(`${r.term} (${yr})`);
@@ -1743,31 +1812,77 @@
       }
     });
 
-    const hasSummerS1AndS3Conflict = allSummerProjected.has("S1") && allSummerProjected.has("S3");
-    const effectiveSummerBookedCount = countEffectiveSummerTerms(allSummerBooked);
-    const effectiveSummerProjectedCount = countEffectiveSummerTerms(allSummerProjected);
+    const hasSummerS1AndS3Conflict = Object.values(byYear).some((y) => y.summerProjected.has("S1") && y.summerProjected.has("S3"));
+    const effectiveSummerBookedCount = Object.values(byYear).reduce((sum, y) => sum + countEffectiveSummerTerms(y.summerBooked), 0);
+    const effectiveSummerProjectedCount = Object.values(byYear).reduce((sum, y) => sum + countEffectiveSummerTerms(y.summerProjected), 0);
 
-    const totalEffectiveBooked = allWinterBooked.size + effectiveSummerBookedCount;
-    const totalEffectiveProjected = allWinterProjected.size + effectiveSummerProjectedCount;
+    const requiredTerms = isDualBand ? 8 : 4;
+    const totalEffectiveBooked = isDualBand
+      ? Math.min(8, part1WinterBooked.size + part2WinterBooked.size + effectiveSummerBookedCount)
+      : allWinterBooked.size + effectiveSummerBookedCount;
+    const totalEffectiveProjected = isDualBand
+      ? Math.min(8, part1WinterProjected.size + part2WinterProjected.size + effectiveSummerProjectedCount)
+      : allWinterProjected.size + effectiveSummerProjectedCount;
 
-    // Check if any finished academic year had >= 3 winter terms (Rule: 3 winter terms + year ended => automatic upgrade)
+    // Check if any finished academic year had >= 3 winter terms (applies ONLY to single 4-term levels, NOT 8-term B1/B2!)
     let upgradedByFinishedYear3Winter = false;
     let finishedYearWith3Winter = null;
-    Object.values(byYear).forEach((yObj) => {
-      if (yObj.acadStartYear && yObj.acadStartYear < currentAcadStartYear) {
-        if (yObj.winterBooked.size >= 3) {
-          upgradedByFinishedYear3Winter = true;
-          finishedYearWith3Winter = yObj.academicYear;
+    if (!isDualBand) {
+      Object.values(byYear).forEach((yObj) => {
+        if (yObj.acadStartYear && yObj.acadStartYear < currentAcadStartYear) {
+          if (yObj.winterBooked.size >= 3) {
+            upgradedByFinishedYear3Winter = true;
+            finishedYearWith3Winter = yObj.academicYear;
+          }
         }
-      }
-    });
+      });
+    }
 
-    const isUpgradeReadyNow = totalEffectiveBooked >= 4 || upgradedByFinishedYear3Winter;
-    const isUpgradeReadyAfterPrebooked = !isUpgradeReadyNow && totalEffectiveProjected >= 4;
-    const nextLevel = NEXT_LEVEL_MAP[targetLevel] || `Next Level after ${targetLevel}`;
+    const isUpgradeReadyNow = totalEffectiveBooked >= requiredTerms || upgradedByFinishedYear3Winter;
+    const isUpgradeReadyAfterPrebooked = !isUpgradeReadyNow && totalEffectiveProjected >= requiredTerms;
+    const nextLevel = isDualBand
+      ? (bandCode === "B1" ? `${stagePrefix} B2.1` : "Upper Secondary Plus C1.1")
+      : (NEXT_LEVEL_MAP[targetLevel] || `Next Level after ${targetLevel}`);
 
     const missingWinterTerms = ["T1", "T2", "T3", "T4"].filter((t) => !allWinterProjected.has(t));
+    const part1MissingWinter = ["T1", "T2", "T3", "T4"].filter((t) => !part1WinterProjected.has(t));
+    const part2MissingWinter = ["T1", "T2", "T3", "T4"].filter((t) => !part2WinterProjected.has(t));
     const repeatedTerms = Object.keys(termOccurrences).filter((t) => termOccurrences[t] > 1);
+
+    const dualBandSummary = isDualBand
+      ? {
+          band: bandCode,
+          requiredTotal: 8,
+          totalBooked: totalEffectiveBooked,
+          totalProjected: totalEffectiveProjected,
+          remainingTotal: Math.max(0, 8 - totalEffectiveProjected),
+          nextBandLevel: nextLevel,
+          part1: {
+            code: `${bandCode}.1`,
+            fullName: part1FullName,
+            winterBooked: Array.from(part1WinterBooked).sort(),
+            winterProjected: Array.from(part1WinterProjected).sort(),
+            missingWinter: part1MissingWinter,
+            countBooked: Math.min(4, part1WinterBooked.size),
+            countProjected: Math.min(4, part1WinterProjected.size),
+            required: 4,
+          },
+          part2: {
+            code: `${bandCode}.2`,
+            fullName: part2FullName,
+            winterBooked: Array.from(part2WinterBooked).sort(),
+            winterProjected: Array.from(part2WinterProjected).sort(),
+            missingWinter: part2MissingWinter,
+            countBooked: Math.min(4, part2WinterBooked.size),
+            countProjected: Math.min(4, part2WinterProjected.size),
+            required: 4,
+          },
+          summerMakeupBooked: effectiveSummerBookedCount,
+          summerMakeupProjected: effectiveSummerProjectedCount,
+          waitlistExcludedCount: waitlistRecords.length,
+          summerCanCompensate: totalEffectiveProjected < 8,
+        }
+      : null;
 
     // Check current year's bookings in targetLevel
     const currentYearObj = byYear[currentAcademicYear] || {
@@ -1788,14 +1903,23 @@
         const sTerms = Array.from(yObj.summerProjected).sort();
         const count = yObj.winterBooked.size + countEffectiveSummerTerms(yObj.summerBooked);
         const isPast = yObj.acadStartYear && yObj.acadStartYear < currentAcadStartYear;
+        const subLbl = Array.from(yObj.subLevels || [])
+          .map((sl) => sl.replace(/^(?:Upper\s+)?Secondary\s+Plus\s+/i, ""))
+          .filter(Boolean)
+          .join(" / ");
         let note = "";
-        if (isPast && count < 3) {
+        if (isDualBand) {
+          note = isPast
+            ? `Attended ${count} terms in ${subLbl || bandCode} (counted toward 8-term ${bandCode} requirement)`
+            : `Current year ${subLbl || bandCode}: ${count} term${count === 1 ? "" : "s"}`;
+        } else if (isPast && count < 3) {
           note = `Completed ${count} term${count === 1 ? "" : "s"} only (< 3 terms), so student remained in ${targetLevel}`;
         } else if (isPast && yObj.winterBooked.size >= 3) {
           note = `Completed ${yObj.winterBooked.size} Winter terms in finished year — eligible for upgrade`;
         }
         return {
           academicYear: yObj.academicYear,
+          subLevelLabel: subLbl,
           winterTerms: wTerms,
           summerTerms: sTerms,
           bookedCount: count,
@@ -1810,7 +1934,45 @@
     let advisorNoteEn = "";
     let advisorNoteAr = "";
 
-    if (isUpgradeReadyNow) {
+    if (isDualBand && dualBandSummary) {
+      const p1 = dualBandSummary.part1;
+      const p2 = dualBandSummary.part2;
+      const wlNoteEn = waitlistRecords.length > 0 ? ` (${waitlistRecords.length} Waitlist row${waitlistRecords.length > 1 ? "s" : ""} excluded — awaiting seats, not attended)` : "";
+      const wlNoteAr = waitlistRecords.length > 0 ? ` (تم استبعاد ${waitlistRecords.length} حجز Waitlist لأنها قائمة انتظار ولا تُحسب كحضور)` : "";
+      const sumStr = effectiveSummerBookedCount > 0 ? ` + Summer (${effectiveSummerBookedCount})` : "";
+
+      if (isUpgradeReadyNow) {
+        recommendedBookingLevel = nextLevel;
+        recommendedTermToBook = currentPeriodTerm;
+        advisorNoteEn = `UPGRADE READY → Book ${nextLevel} (${currentPeriodTerm}): Completed ${totalEffectiveBooked}/8 terms in ${bandCode} (${p1.code}: ${p1.countBooked}/4, ${p2.code}: ${p2.countBooked}/4${sumStr}). Eligible for ${nextLevel}.${wlNoteEn}`;
+        advisorNoteAr = `مستحق للترقية ← احجز ${nextLevel} (${currentPeriodTerm}): أتم 8/8 أترام في ${bandCode} (${p1.code}: ${p1.countBooked}/4 و ${p2.code}: ${p2.countBooked}/4${effectiveSummerBookedCount > 0 ? ` + صيفي ${effectiveSummerBookedCount}` : ""}) ويترقى إلى ${nextLevel}.${wlNoteAr}`;
+      } else if (isUpgradeReadyAfterPrebooked) {
+        const preStr = prebookedTermsList.join(", ");
+        recommendedBookingLevel = nextLevel;
+        recommendedTermToBook = nextPeriodTerm;
+        advisorNoteEn = `In ${bandCode}: Confirmed ${totalEffectiveBooked}/8 terms (${p1.code}: ${p1.countBooked}/4, ${p2.code}: ${p2.countBooked}/4${sumStr}) + Prebooked ${preStr} (reaches 8/8). Upgrade to ${nextLevel} once confirmed.${wlNoteEn}`;
+        advisorNoteAr = `في مستوى ${bandCode}: أتم ${totalEffectiveBooked}/8 أترام ولديه (${preStr}) حجز مبدئي ليكمل 8/8 أترام ويترقى إلى ${nextLevel}.${wlNoteAr}`;
+      } else {
+        const latestIsPart2 = /\bB[12]\.2\b/i.test(targetLevel);
+        const primaryPart = latestIsPart2 ? p2 : p1;
+        const secondaryPart = latestIsPart2 ? p1 : p2;
+        const activeMissing = primaryPart.missingWinter;
+        const pickPart = primaryPart.countProjected < 4 && activeMissing.length > 0 ? primaryPart : secondaryPart;
+        const pickMissing = pickPart.missingWinter;
+        const nextMissingTerm = pickMissing.includes(currentPeriodTerm)
+          ? currentPeriodTerm
+          : pickMissing.includes(nextPeriodTerm)
+          ? nextPeriodTerm
+          : pickMissing[0] || nextPeriodTerm;
+
+        recommendedBookingLevel = pickPart.fullName;
+        recommendedTermToBook = nextMissingTerm;
+
+        const remainingTotal = dualBandSummary.remainingTotal;
+        advisorNoteEn = `Stay in ${bandCode} (${totalEffectiveProjected}/8 terms completed: ${p1.code} ${p1.countProjected}/4 [${p1.winterProjected.join(", ") || "none"}] + ${p2.code} ${p2.countProjected}/4 [${p2.winterProjected.join(", ") || "none"}]${sumStr}). Needs 8 terms (4 ${bandCode}.1 + 4 ${bandCode}.2) to reach ${nextLevel} (${remainingTotal} remaining — missing terms can be made up in Summer Course). Next to book: ${pickPart.fullName} — ${nextMissingTerm}.${wlNoteEn}`;
+        advisorNoteAr = `يستمر في ${bandCode} (أنجز ${totalEffectiveProjected} من أصل 8 أترام مطلوبة للانتقال إلى ${nextLevel}: ${p1.code} ${p1.countProjected}/4 [${p1.winterProjected.join("، ") || "لا يوجد"}] + ${p2.code} ${p2.countProjected}/4 [${p2.winterProjected.join("، ") || "لا يوجد"}]${effectiveSummerProjectedCount > 0 ? ` + صيفي ${effectiveSummerProjectedCount}` : ""}). متبقي ${remainingTotal} ${remainingTotal === 1 ? "ترم" : "أترام"} (ويمكن تعويض الناقص في الكورس الصيفي). المطلوب حجزه الآن: ${pickPart.fullName} — ${nextMissingTerm}.${wlNoteAr}`;
+      }
+    } else if (isUpgradeReadyNow) {
       const reasonEn = upgradedByFinishedYear3Winter
         ? `completed 3 Winter terms in finished academic year (${finishedYearWith3Winter})`
         : `completed ${totalEffectiveBooked} distinct terms (${[...allWinterBooked, ...allSummerBooked].join(", ")})`;
@@ -1824,7 +1986,6 @@
       advisorNoteAr = `مستحق للترقية (Upgrade) ← احجز مستوى ${nextLevel} (${currentPeriodTerm}): الطالب ${reasonAr} في ${targetLevel}، ويترقى مباشرة إلى ${nextLevel}.`;
     } else if (isUpgradeReadyAfterPrebooked) {
       const preStr = prebookedTermsList.join(", ");
-      const missingBeforePrebook = ["T1", "T2", "T3", "T4"].filter((t) => !allWinterBooked.has(t));
       recommendedBookingLevel = nextLevel;
       recommendedTermToBook = nextPeriodTerm;
       advisorNoteEn = `In ${targetLevel}: Completed ${totalEffectiveBooked}/4 terms (${Array.from(allWinterBooked).sort().join(", ")}) and has ${preStr} Prebooked (reaches 4/4 terms). Confirm ${preStr} now; once finished, upgrade to ${nextLevel} in ${nextPeriodTerm}.`;
@@ -1858,6 +2019,11 @@
 
       advisorNoteEn = `Stay in ${targetLevel} (${totalEffectiveProjected}/4 distinct terms covered: ${coveredTerms.join(", ")}${repeatNoteEn}). ${prebookStatusEn}Next to book: ${targetLevel} — ${nextMissingTerm} (${remainingCount} distinct term${remainingCount > 1 ? "s" : ""} remaining: ${missingWinterTerms.join(", ")}) to complete 4 terms and upgrade to ${nextLevel}.`;
       advisorNoteAr = `يستمر في ${targetLevel} (أنجز ${totalEffectiveProjected} من 4 أترام مختلفة: ${coveredTerms.join("، ")}${repeatNoteAr}). ${prebookStatusAr}المطلوب حجزه للفترة القادمة: ${targetLevel} — ترم ${nextMissingTerm} (متبقي ${remainingCount} ترم لإكمال 4 أترام مختلفة: ${missingWinterTerms.join("، ")}) وبعدها يترقى إلى ${nextLevel}.`;
+    }
+
+    if (!isDualBand && waitlistRecords.length > 0) {
+      advisorNoteEn += ` (${waitlistRecords.length} Waitlist registration${waitlistRecords.length > 1 ? "s" : ""} excluded from attendance count.)`;
+      advisorNoteAr += ` (تم استبعاد ${waitlistRecords.length} حجز Waitlist لأنها قائمة انتظار ولا تُحسب كحضور.)`;
     }
 
     if (hasSummerS1AndS3Conflict) {
@@ -1908,6 +2074,9 @@
       summerProjected: Array.from(allSummerProjected).sort(),
       totalEffectiveBooked,
       totalEffectiveProjected,
+      requiredTerms,
+      dualBandSummary,
+      waitlistExcludedCount: waitlistRecords.length,
       missingWinterTerms,
       repeatedTerms,
       prebookedTermsList,
@@ -1968,10 +2137,14 @@
         matchedYl = YL_LEVELS.find((l) => l.id === (isUpperSecondary ? "usec-a2" : "sec-a2"));
       } else if (norm.includes("b1.1") || (norm === "b1" && isUpperSecondary)) {
         matchedYl = YL_LEVELS.find((l) => l.id === "usec-b1-1");
+      } else if (norm.includes("b1.2") && isUpperSecondary) {
+        matchedYl = YL_LEVELS.find((l) => l.id === "usec-b1-2");
       } else if (norm.includes("b1.2") || norm === "b1") {
         matchedYl = YL_LEVELS.find((l) => l.id === "sec-b1-2");
       } else if (norm.includes("b2.1") || (norm === "b2" && isUpperSecondary)) {
         matchedYl = YL_LEVELS.find((l) => l.id === "usec-b2-1");
+      } else if (norm.includes("b2.2") && isUpperSecondary) {
+        matchedYl = YL_LEVELS.find((l) => l.id === "usec-b2-2");
       } else if (norm.includes("b2.2") || norm === "b2") {
         matchedYl = YL_LEVELS.find((l) => l.id === "sec-b2-2");
       } else if (norm.includes("c1")) {
@@ -1988,24 +2161,84 @@
     };
   }
 
+  function extractCourseEndDate(b) {
+    if (!b) return null;
+    const directEnd = b.actualEndDate || b.end || b.endDate;
+    const directDt = directEnd ? parseFlexibleDate(directEnd) : null;
+    if (directDt) return directDt;
+    const sessM = String(b.session || "").match(/(\d{2}\.\d{2}\.\d{4})\s+(\d{2}\.\d{2}\.\d{4})/);
+    if (sessM) {
+      const sEndDt = parseFlexibleDate(sessM[2]);
+      if (sEndDt) return sEndDt;
+    }
+    return parseFlexibleDate(b.actualStartDate || b.start || b.bookingDate);
+  }
+
+  function addCalendarMonths(dt, months) {
+    if (!dt || isNaN(dt.getTime())) return null;
+    const targetMonth = dt.getMonth() + months;
+    const y = dt.getFullYear() + Math.floor(targetMonth / 12);
+    const m = ((targetMonth % 12) + 12) % 12;
+    const maxDay = new Date(y, m + 1, 0).getDate();
+    return new Date(y, m, Math.min(dt.getDate(), maxDay));
+  }
+
+  function isAtLeastSixMonths(fromDate, toDate) {
+    if (!fromDate || !toDate) return false;
+    const threshold = addCalendarMonths(fromDate, 6);
+    if (!threshold) return false;
+    return toDate.getTime() >= threshold.getTime();
+  }
+
+  function calcCompletedMonths(fromDate, toDate) {
+    if (!fromDate || !toDate) return null;
+    let months = (toDate.getFullYear() - fromDate.getFullYear()) * 12 + (toDate.getMonth() - fromDate.getMonth());
+    if (toDate.getDate() < fromDate.getDate()) months -= 1;
+    return months;
+  }
+
   /**
    * Analyzes a student's SAP Profile + SAP Booking History and produces smart sales & operational insights
    */
-  function analyzeSapStudentAndHistory(profile, bookings = []) {
+  function analyzeSapStudentAndHistory(profileOrArg, bookingsArg = [], referenceDateArg = null) {
+    let profile = profileOrArg;
+    let bookings = bookingsArg;
+    let referenceDate = referenceDateArg;
+    if (
+      profileOrArg &&
+      typeof profileOrArg === "object" &&
+      profileOrArg.student &&
+      Array.isArray(profileOrArg.bookings) &&
+      (!Array.isArray(bookingsArg) || bookingsArg.length === 0)
+    ) {
+      profile = profileOrArg.student;
+      bookings = profileOrArg.bookings;
+      if (!referenceDate && profileOrArg.referenceDate) referenceDate = profileOrArg.referenceDate;
+    }
+
+    const nowRaw = referenceDate ? new Date(referenceDate) : new Date();
+    const now = new Date(nowRaw.getFullYear(), nowRaw.getMonth(), nowRaw.getDate());
     const ageInfo = profile && profile.dob ? calculateDetailedAge(profile.dob) : null;
 
     let activeBookings = [];
     let completedCourses = [];
+    let waitlistBookings = [];
     let consultations = [];
     let prebookedConsultations = [];
     let detectedCentre = "";
     let latestCourseDate = null;
+    let lastAttendedEndDate = null;
+    let lastAttendedCourse = null;
     let latestConsultationDate = null;
+    let latestValidConsultationDate = null;
 
     bookings.forEach((b) => {
       const desc = `${b.courseCode} ${b.courseDescription} ${b.className}`.toLowerCase();
       const status = (b.status || "").toLowerCase();
       const bDate = parseFlexibleDate(b.bookingDate);
+      const isCancelled = status.includes("cancel");
+      const isPrebooked = !isCancelled && (status.includes("prebook") || status.includes("reserv"));
+      const isConfirmedCourse = !isCancelled && !isPrebooked && (status.includes("booked") || status.includes("completed"));
 
       if (b.teachingCentre && !detectedCentre) {
         detectedCentre = b.teachingCentre;
@@ -2013,6 +2246,7 @@
 
       const isConsultation =
         desc.includes("ylcon") ||
+        desc.includes("adcon") ||
         desc.includes("consultation") ||
         desc.includes("placement") ||
         desc.includes("pt ") ||
@@ -2023,34 +2257,66 @@
         if (bDate && (!latestConsultationDate || bDate > latestConsultationDate)) {
           latestConsultationDate = bDate;
         }
-        if (/prebook|reserv/i.test(status) && !/cancel/i.test(status)) {
+        if (isPrebooked) {
           prebookedConsultations.push({ ...b, parsedDate: bDate });
-        }
-      } else {
-        if (status.includes("booked") && !status.includes("cancel")) {
-          activeBookings.push({ ...b, parsedDate: bDate });
-        }
-        if (status.includes("completed") || status.includes("booked")) {
-          completedCourses.push({ ...b, parsedDate: bDate });
-          if (bDate && (!latestCourseDate || bDate > latestCourseDate)) {
-            latestCourseDate = bDate;
+        } else if (!isCancelled) {
+          const consultDt = parseFlexibleDate(b.actualStartDate || b.bookingDate || b.start);
+          if (consultDt && (!latestValidConsultationDate || consultDt > latestValidConsultationDate)) {
+            latestValidConsultationDate = consultDt;
           }
+        }
+      } else if (isWaitlistBooking(b) && !isCancelled) {
+        waitlistBookings.push({ ...b, parsedDate: bDate });
+      } else if (isConfirmedCourse) {
+        const endDate = extractCourseEndDate(b);
+        const courseEntry = { ...b, parsedDate: bDate, parsedEndDate: endDate };
+        completedCourses.push(courseEntry);
+        if (status.includes("booked") && (!endDate || endDate.getTime() >= now.getTime())) {
+          activeBookings.push(courseEntry);
+        }
+        if (endDate && (!lastAttendedEndDate || endDate.getTime() > lastAttendedEndDate.getTime())) {
+          lastAttendedEndDate = endDate;
+          lastAttendedCourse = courseEntry;
+        }
+        const activityDate = endDate || bDate;
+        if (activityDate && (!latestCourseDate || activityDate > latestCourseDate)) {
+          latestCourseDate = activityDate;
         }
       }
     });
 
-    const now = new Date();
     const daysSinceLastCourse = latestCourseDate
       ? Math.floor((now.getTime() - latestCourseDate.getTime()) / (1000 * 60 * 60 * 24))
       : null;
-    const daysSinceLastPT = latestConsultationDate
-      ? Math.floor((now.getTime() - latestConsultationDate.getTime()) / (1000 * 60 * 60 * 24))
+    const daysSinceLastCourseEnd = lastAttendedEndDate
+      ? Math.floor((now.getTime() - lastAttendedEndDate.getTime()) / (1000 * 60 * 60 * 24))
+      : null;
+    const monthsSinceLastCourseEnd = lastAttendedEndDate
+      ? calcCompletedMonths(lastAttendedEndDate, now)
+      : null;
+    const ptCheckDate = latestValidConsultationDate || latestConsultationDate;
+    const daysSinceLastPT = ptCheckDate
+      ? Math.floor((now.getTime() - ptCheckDate.getTime()) / (1000 * 60 * 60 * 24))
       : null;
 
     // Is Placement Test needed?
     // Exempt if EY (age <= 5: Ducks & Owls do NOT take Placement Tests), OR if student already has an assigned level in SAP, OR valid PT within 180 days (6 months)
     const isEarlyYears = Boolean(ageInfo && ageInfo.stageCategory === "YL" && (ageInfo.academicYears <= 5 || ageInfo.years <= 5));
+    const isYlChild = Boolean(!isEarlyYears && (!ageInfo || ageInfo.stageCategory === "YL"));
     const hasValidRecentPT = daysSinceLastPT !== null && daysSinceLastPT <= 180;
+    const hasSixMonthAttendanceGap = Boolean(lastAttendedEndDate && isAtLeastSixMonths(lastAttendedEndDate, now));
+    const hasValidPTAfterLastCourse = Boolean(
+      latestValidConsultationDate &&
+      lastAttendedEndDate &&
+      latestValidConsultationDate.getTime() >= lastAttendedEndDate.getTime() &&
+      !isAtLeastSixMonths(latestValidConsultationDate, now)
+    );
+    const needsNewPTDueToInactivity = Boolean(
+      isYlChild &&
+      hasSixMonthAttendanceGap &&
+      !hasValidPTAfterLastCourse &&
+      prebookedConsultations.length === 0
+    );
 
     // Is Eligible for Re-registration (within 3 months / 90 days of course activity)?
     const isReturningStudent = completedCourses.length > 0;
@@ -2064,6 +2330,11 @@
 
     const matchedBranch = matchBranchFromSapCentre(detectedCentre);
     const progression = calculateAcademicProgression(profile, bookings, now);
+    if (needsNewPTDueToInactivity && progression && progression.advisorNoteEn) {
+      progression.advisorNoteEn =
+        `[NEW PLACEMENT TEST REQUIRED: Last attended course ended ${monthsSinceLastCourseEnd} months ago — 6+ months gap.] ` +
+        progression.advisorNoteEn;
+    }
     const effectiveCurriculumLevel = (progression && progression.targetLevel) || (profile ? profile.level : "");
     const levelInfo = mapSapLevelToCurriculum(effectiveCurriculumLevel, ageInfo);
     const hasCompletedPTWithoutLevel = Boolean(
@@ -2080,15 +2351,23 @@
       progression,
       activeBookings,
       completedCourses,
+      waitlistBookings,
+      waitlistExcludedCount: waitlistBookings.length,
       consultations,
       detectedCentre,
       matchedBranch,
+      lastAttendedCourse,
+      lastAttendedEndDate,
       daysSinceLastCourse,
+      daysSinceLastCourseEnd,
+      monthsSinceLastCourseEnd,
+      hasSixMonthAttendanceGap,
+      needsNewPTDueToInactivity,
       daysSinceLastPT,
       isEarlyYears,
       hasValidRecentPT,
       hasCompletedPTWithoutLevel,
-      ptRequired: !ptExemptOrDone,
+      ptRequired: (!ptExemptOrDone) || needsNewPTDueToInactivity,
       isReturningStudent,
       eligibleForReRegDiscount,
       hasActiveHold,
@@ -2374,6 +2653,8 @@
     calculateAcademicProgression,
     calculateAdultProgression,
     analyzeSapStudentAndHistory,
+    extractCourseEndDate,
+    isWaitlistBooking,
     calculateSingleStudentQuote,
     calculateFamilySiblingsQuote,
   };

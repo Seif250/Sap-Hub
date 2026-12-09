@@ -946,10 +946,23 @@
 
     const seatPill = (c) => {
       const rem = c.remainingCapacityNum;
+      const capTip = rem === null || rem === undefined
+        ? ""
+        : `Available: ${rem}${c.optCapacity ? ` · Opt: ${c.optCapacity}` : ""}${c.maxCapacity > 0 ? ` · Max: ${c.maxCapacity}` : ""}`;
       if (rem === null || rem === undefined) return html`<span className="pill pill-gray !text-[10px] !py-0 !px-1.5">${c.remainingCapacity || "—"}</span>`;
-      if (rem <= 0) return html`<span className="pill pill-red !text-[10px] !py-0 !px-1.5 font-semibold">Full</span>`;
-      if (rem <= 3) return html`<span className="pill pill-amber !text-[10px] !py-0 !px-1.5 font-semibold">${rem} left</span>`;
-      return html`<span className="pill pill-green !text-[10px] !py-0 !px-1.5 font-semibold">${rem} seats</span>`;
+      if (rem <= 0) {
+        return html`<span className="pill pill-red !text-[10px] !py-0 !px-1.5 font-semibold" title=${capTip}>
+          Full (0${c.maxCapacity > 0 ? `/${c.maxCapacity}` : ""})
+        </span>`;
+      }
+      if (rem <= 3) {
+        return html`<span className="pill pill-amber !text-[10px] !py-0 !px-1.5 font-semibold" title=${capTip}>
+          ${rem} left${c.maxCapacity > 0 ? ` (${rem}/${c.maxCapacity})` : ""}
+        </span>`;
+      }
+      return html`<span className="pill pill-green !text-[10px] !py-0 !px-1.5 font-semibold" title=${capTip}>
+        ${rem} seats${c.maxCapacity > 0 ? ` / ${c.maxCapacity}` : ""}
+      </span>`;
     };
 
     const label = (t) => html`<div className="label !text-[10.5px] mb-1 font-semibold text-slate-500">${t}</div>`;
@@ -1034,7 +1047,7 @@
               type="button"
               onClick=${toggleMinimize}
               className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/25 grid place-items-center transition-colors cursor-pointer"
-              title=${winMode === "minimized" ? "استعادة النافذة (Expand)" : "تصغير كشريط عائم لرؤية الخلفية (Minimize)"}
+              title=${winMode === "minimized" ? "Expand window" : "Minimize to floating bar"}
             >
               ${winMode === "minimized"
                 ? html`<${Icon} name="chevUp" size=${14} />`
@@ -1044,7 +1057,7 @@
               type="button"
               onClick=${toggleCompactSplit}
               className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/25 grid place-items-center transition-colors cursor-pointer"
-              title="حجم مدمج جانبي لرؤية بيانات الطالب مع المواعيد (Compact Side Window)"
+              title="Compact side window (view student profile alongside schedules)"
             >
               <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7">
                 <rect x="1.5" y="2.5" width="13" height="11" rx="2" />
@@ -1055,7 +1068,7 @@
               type="button"
               onClick=${toggleMaximize}
               className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/25 grid place-items-center transition-colors cursor-pointer"
-              title=${winMode === "maximized" ? "استعادة الحجم الحر (Restore)" : "تكبير لملء الشاشة (Maximize)"}
+              title=${winMode === "maximized" ? "Restore window size" : "Maximize to full screen"}
             >
               ${winMode === "maximized"
                 ? html`<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7">
@@ -1071,7 +1084,7 @@
               onClick=${handleCloseModal}
               disabled=${!!bookingBusyId}
               className="w-7 h-7 rounded-lg bg-white/10 hover:bg-red-500/90 grid place-items-center transition-colors cursor-pointer"
-              title="إغلاق (Close / Esc)"
+              title="Close (Esc)"
             >
               <${Icon} name="x" size=${15} />
             </button>
@@ -1168,9 +1181,9 @@
                   </div>
                 </div>
                 <div>
-                  ${label("Number of Lessons (عدد المحاضرات)")}
+                  ${label("Number of Lessons")}
                   <select className="input !h-7 text-[11.5px]" value=${eyLessonsFilter} onChange=${(e) => setEyLessonsFilter(e.target.value)}>
-                    <option value="">All Lesson Counts (كل المحاضرات)</option>
+                    <option value="">All Lesson Counts</option>
                     ${eyLessonOptions.map((o) => html`<option key=${o.value} value=${o.value}>${o.label}</option>`)}
                   </select>
                 </div>
@@ -1411,9 +1424,21 @@
                 <div className="mx-4 mt-2.5 p-2 rounded-[8px] bg-amber-50 border border-amber-300 text-amber-950 text-[11.5px] flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 font-medium">
                     <${Icon} name="alert" size=${14} className="text-amber-600 shrink-0" />
-                    <span><b>Placement Test Prebooked:</b> ${(model.prebookedPT && (model.prebookedPT.courseDescription || model.prebookedPT.className)) || "Online/Phone Consultation"} محجوز وبانتظار الدفع (200 EGP) — الليفل هيتحدد بعد الدفع.</span>
+                    <span><b>Placement Test Prebooked:</b> ${(model.prebookedPT && (model.prebookedPT.courseDescription || model.prebookedPT.className)) || "Online/Phone Consultation"} — awaiting payment (200 EGP); level will be assigned after payment.</span>
                   </span>
                   <span className="pill pill-amber shrink-0 !text-[10px] font-bold">Unpaid PT</span>
+                </div>
+              `}
+
+              ${model && model.needsNewPTDueToInactivity && html`
+                <div className="mx-4 mt-2.5 p-2 rounded-[8px] bg-red-50 border border-red-300 text-red-900 text-[11.5px] flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <${Icon} name="alert" size=${14} className="text-red-600 shrink-0" />
+                    <span>
+                      <b>New Placement Test Required (6+ Months Gap):</b> Last attended course ended on ${fmtDate(model.lastAttendedEndDate)} (${model.monthsSinceLastCourseEnd} month${model.monthsSinceLastCourseEnd === 1 ? "" : "s"} ago). Book a Placement Test (200 EGP) before a new course.
+                    </span>
+                  </span>
+                  <span className="pill pill-red shrink-0 !text-[10px] font-bold">New PT Required</span>
                 </div>
               `}
 
@@ -1574,7 +1599,7 @@
             <div
               onMouseDown=${(e) => startResize("se", e)}
               className="absolute bottom-0 right-0 w-4 h-4 cursor-nwse-resize z-40 grid place-items-center text-slate-400 hover:text-blue-600"
-              title="اسحب لتكبير أو تصغير النافذة (Drag to resize)"
+              title="Drag to resize window"
             >
               <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6">
                 <line x1="11" y1="3" x2="3" y2="11" />
