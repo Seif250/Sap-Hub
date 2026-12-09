@@ -2159,6 +2159,9 @@
               if (!location.hash.includes("settings")) {
                 setSettings(false);
               }
+              if (Svc.prewarmSession && (!Svc.isConnected() || (Svc.isSessionStale && Svc.isSessionStale()))) {
+                Svc.prewarmSession().catch(() => {});
+              }
             }
           }
         } catch (e) {}
@@ -2434,9 +2437,13 @@
             if (seq === searchSeqRef.current) setStep(msg);
           },
           (partial) => {
-            if (seq !== searchSeqRef.current) return;
             const liveRec = { ...partial, source: "live", fetchedAt: new Date() };
-            setCache((prev) => ({ ...prev, [sId]: liveRec }));
+            const allowCacheUpdate = seq === searchSeqRef.current;
+            setCache((prev) => {
+              if (!allowCacheUpdate && !prev[sId]) return prev;
+              return { ...prev, [sId]: liveRec };
+            });
+            if (seq !== searchSeqRef.current) return;
             setCurrent((curr) => {
               if (!curr || !curr.profile || String(curr.profile.studentId).padStart(10, "0") === sId) {
                 return liveRec;

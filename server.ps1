@@ -1,5 +1,6 @@
 param(
-    [int]$Port = 8787
+    [int]$Port = 8787,
+    [switch]$NoBrowser
 )
 
 $ErrorActionPreference = "Continue"
@@ -25,7 +26,7 @@ try {
     [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.SecurityProtocolType]::Tls12
 }
 [System.Net.ServicePointManager]::DefaultConnectionLimit = 256
-[System.Net.ServicePointManager]::MaxServicePointIdleTime = 120000
+[System.Net.ServicePointManager]::MaxServicePointIdleTime = 35000
 [System.Net.ServicePointManager]::Expect100Continue = $false
 [System.Net.ServicePointManager]::UseNagleAlgorithm = $false
 
@@ -142,8 +143,10 @@ Write-Host "=========================================================" -Foregrou
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-# Open browser automatically
-Start-Process "http://localhost:$Port"
+# Open browser automatically unless -NoBrowser is passed
+if (-not $NoBrowser) {
+    Start-Process "http://localhost:$Port"
+}
 
 # Shared thread-safe state & RAM static file cache (auto-invalidated by LastWriteTimeUtc.Ticks)
 $sharedState = [hashtable]::Synchronized(@{
@@ -419,93 +422,125 @@ $handleHttpRequest = {
                 }
             }
 
+            $reqTimeoutMs = if ($payload.timeoutMs) {
+                [math]::Max(5000, [math]::Min(65000, [int]$payload.timeoutMs))
+            } elseif ($method -eq "GET") {
+                25000
+            } else {
+                35000
+            }
+
             Write-Host "[SAP Proxy] $method $targetUrl" -ForegroundColor Cyan
 
-            try {
-                $webReq = [System.Net.HttpWebRequest]::Create($targetUrl)
-                $webReq.Method = $method
-                $webReq.KeepAlive = $true
-                $webReq.AutomaticDecompression = [System.Net.DecompressionMethods]::GZip -bor [System.Net.DecompressionMethods]::Deflate
-                $webReq.AllowAutoRedirect = $true
-                $webReq.Timeout = 60000
-                $webReq.ReadWriteTimeout = 60000
-                $webReq.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
-                $webReq.Accept = "*/*"
-                $webReq.Referer = $referer
-                $webReq.Headers.Add("Accept-Language", "en-GB,en;q=0.9,en-US;q=0.8")
-                $webReq.Headers.Add("Cache-Control", "no-cache")
-                $webReq.Headers.Add("Pragma", "no-cache")
-                $webReq.Headers.Add("X-Requested-With", "XMLHttpRequest")
-                $webReq.Headers.Add("X-XHR-Logon", "accept")
+            $resultObj = $null
+            for ($attempt = 0; $attempt -lt 2; $attempt++) {
+                try {
+                    try {
+                        $sp = [System.Net.ServicePointManager]::FindServicePoint([uri]$targetUrl)
+                        if ($sp) { $sp.ConnectionLeaseTimeout = 45000 }
+                    } catch {}
 
-                if ($cookie) {
-                    $webReq.Headers.Add("Cookie", $cookie)
-                }
+                    $webReq = [System.Net.HttpWebRequest]::Create($targetUrl)
+                    $webReq.Method = $method
+                    $webReq.KeepAlive = $true
+                    $webReq.AutomaticDecompression = [System.Net.DecompressionMethods]::GZip -bor [System.Net.DecompressionMethods]::Deflate
+                    $webReq.AllowAutoRedirect = $true
+                    $webReq.Timeout = $reqTimeoutMs
+                    $webReq.ReadWriteTimeout = $reqTimeoutMs
+                    $webReq.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
+                    $webReq.Accept = "*/*"
+                    $webReq.Referer = $referer
+                    $webReq.Headers.Add("Accept-Language", "en-GB,en;q=0.9,en-US;q=0.8")
+                    $webReq.Headers.Add("Cache-Control", "no-cache")
+                    $webReq.Headers.Add("Pragma", "no-cache")
+                    $webReq.Headers.Add("X-Requested-With", "XMLHttpRequest")
+                    $webReq.Headers.Add("X-XHR-Logon", "accept")
 
-                if ($method -eq "POST") {
-                    $webReq.ContentType = "application/x-www-form-urlencoded; charset=utf-8"
-                    $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($postBody)
-                    $webReq.ContentLength = $bodyBytes.Length
-                    $reqStream = $webReq.GetRequestStream()
-                    $reqStream.Write($bodyBytes, 0, $bodyBytes.Length)
-                    $reqStream.Close()
-                }
-
-                $webRes = [System.Net.HttpWebResponse]$webReq.GetResponse()
-                $resStream = $webRes.GetResponseStream()
-                $resReader = New-Object System.IO.StreamReader($resStream, [System.Text.Encoding]::UTF8)
-                $resText = $resReader.ReadToEnd()
-                $resReader.Close()
-
-                $setCookieHeader = $webRes.Headers["Set-Cookie"]
-                $sessionState = $webRes.Headers["sap-session-state"]
-                $finalUrl = $webRes.ResponseUri.ToString()
-                $statusCode = [int]$webRes.StatusCode
-                $webRes.Close()
-
-                $resultObj = @{
-                    ok = $true
-                    status = $statusCode
-                    finalUrl = $finalUrl
-                    setCookie = $setCookieHeader
-                    sessionState = $sessionState
-                    body = $resText
-                }
-            } catch [System.Net.WebException] {
-                $ex = $_.Exception
-                $errBody = ""
-                $errStatus = 500
-                if ($ex.Response) {
-                    $httpErr = [System.Net.HttpWebResponse]$ex.Response
-                    $errStatus = [int]$httpErr.StatusCode
-                    $errStream = $httpErr.GetResponseStream()
-                    if ($errStream) {
-                        $errReader = New-Object System.IO.StreamReader($errStream, [System.Text.Encoding]::UTF8)
-                        $errBody = $errReader.ReadToEnd()
-                        $errReader.Close()
+                    if ($cookie) {
+                        $webReq.Headers.Add("Cookie", $cookie)
                     }
-                }
-                $isExpired = $errStatus -eq 403 -or $errStatus -eq 401 -or ($httpErr -and $httpErr.Headers["X-XHR-Logon"])
-                $errMsg = if ($isExpired) {
-                    "SAP session expired (HTTP $errStatus). Please paste a fresh cookie/fetch from your SAP tab."
-                } else {
-                    $ex.Message
-                }
-                Write-Host "[SAP Proxy Error] $errStatus : $errMsg" -ForegroundColor Red
-                $resultObj = @{
-                    ok = $false
-                    status = $errStatus
-                    error = $errMsg
-                    sessionExpired = $isExpired
-                    body = $errBody
-                }
-            } catch {
-                Write-Host "[SAP Proxy Error] $($_.Exception.Message)" -ForegroundColor Red
-                $resultObj = @{
-                    ok = $false
-                    status = 500
-                    error = $_.Exception.Message
-                    body = ""
+
+                    if ($method -eq "POST") {
+                        $webReq.ContentType = "application/x-www-form-urlencoded; charset=utf-8"
+                        $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($postBody)
+                        $webReq.ContentLength = $bodyBytes.Length
+                        $reqStream = $webReq.GetRequestStream()
+                        $reqStream.Write($bodyBytes, 0, $bodyBytes.Length)
+                        $reqStream.Close()
+                    }
+
+                    $webRes = [System.Net.HttpWebResponse]$webReq.GetResponse()
+                    $resStream = $webRes.GetResponseStream()
+                    $resReader = New-Object System.IO.StreamReader($resStream, [System.Text.Encoding]::UTF8)
+                    $resText = $resReader.ReadToEnd()
+                    $resReader.Close()
+
+                    $setCookieHeader = $webRes.Headers["Set-Cookie"]
+                    $sessionState = $webRes.Headers["sap-session-state"]
+                    $finalUrl = $webRes.ResponseUri.ToString()
+                    $statusCode = [int]$webRes.StatusCode
+                    $webRes.Close()
+
+                    $resultObj = @{
+                        ok = $true
+                        status = $statusCode
+                        finalUrl = $finalUrl
+                        setCookie = $setCookieHeader
+                        sessionState = $sessionState
+                        body = $resText
+                    }
+                    break
+                } catch [System.Net.WebException] {
+                    $ex = $_.Exception
+                    $transientStatuses = @(
+                        [System.Net.WebExceptionStatus]::KeepAliveFailure,
+                        [System.Net.WebExceptionStatus]::ConnectionClosed,
+                        [System.Net.WebExceptionStatus]::ReceiveFailure,
+                        [System.Net.WebExceptionStatus]::SendFailure,
+                        [System.Net.WebExceptionStatus]::Timeout,
+                        [System.Net.WebExceptionStatus]::PipelineFailure
+                    )
+                    if ($attempt -eq 0 -and $method -eq "GET" -and ($transientStatuses -contains $ex.Status)) {
+                        Start-Sleep -Milliseconds 150
+                        continue
+                    }
+
+                    $errBody = ""
+                    $errStatus = 500
+                    if ($ex.Response) {
+                        $httpErr = [System.Net.HttpWebResponse]$ex.Response
+                        $errStatus = [int]$httpErr.StatusCode
+                        $errStream = $httpErr.GetResponseStream()
+                        if ($errStream) {
+                            $errReader = New-Object System.IO.StreamReader($errStream, [System.Text.Encoding]::UTF8)
+                            $errBody = $errReader.ReadToEnd()
+                            $errReader.Close()
+                        }
+                    }
+                    $isExpired = $errStatus -eq 403 -or $errStatus -eq 401 -or ($httpErr -and $httpErr.Headers["X-XHR-Logon"])
+                    $errMsg = if ($isExpired) {
+                        "SAP session expired (HTTP $errStatus). Please paste a fresh cookie/fetch from your SAP tab."
+                    } else {
+                        $ex.Message
+                    }
+                    Write-Host "[SAP Proxy Error] $errStatus : $errMsg" -ForegroundColor Red
+                    $resultObj = @{
+                        ok = $false
+                        status = $errStatus
+                        error = $errMsg
+                        sessionExpired = $isExpired
+                        body = $errBody
+                    }
+                    break
+                } catch {
+                    Write-Host "[SAP Proxy Error] $($_.Exception.Message)" -ForegroundColor Red
+                    $resultObj = @{
+                        ok = $false
+                        status = 500
+                        error = $_.Exception.Message
+                        body = ""
+                    }
+                    break
                 }
             }
 

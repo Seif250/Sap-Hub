@@ -15,6 +15,13 @@
   const fpl9Cache = new Map(); // studentId -> { data, ts }
   const FPL9_TTL_MS = 60000;
   const MAX_FPL9_CACHE = 12;
+  const SESSION_IDLE_MS = 10 * 60 * 1000;
+  let inFlightConnect = null;
+  let sapActivitySeq = 0;
+
+  function isSessionStale() {
+    return !session || (Date.now() - (session.lastActivityAt || 0) > SESSION_IDLE_MS);
+  }
 
   function setBoundedFpl9Cache(cleanId, data) {
     const now = Date.now();
@@ -132,12 +139,13 @@
     });
   }
 
-  async function proxy({ url, method = "GET", cookie, body = "" }) {
+  async function proxy({ url, method = "GET", cookie, body = "", timeoutMs }) {
+    const effTimeout = timeoutMs || (method === "GET" ? 25000 : 35000);
     // 1. First priority: Direct Chrome Extension Bridge (serverless, direct browser proxy)
     const hasBridge = extensionBridgeAvailable || (await pingExtensionBridge(300));
     if (hasBridge) {
       try {
-        const extRes = await callExtensionProxy({ url, method, cookie, body, referer: SAP.BASE_SAP_URL });
+        const extRes = await callExtensionProxy({ url, method, cookie, body, referer: SAP.BASE_SAP_URL }, effTimeout);
         if (extRes && (extRes.ok || extRes.status)) {
           return extRes;
         }
@@ -153,7 +161,7 @@
         resp = await fetch("/api/sap", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url, method, cookie, body, referer: SAP.BASE_SAP_URL }),
+          body: JSON.stringify({ url, method, cookie, body, referer: SAP.BASE_SAP_URL, timeoutMs: effTimeout }),
         });
         if (resp && (resp.status === 502 || resp.status === 503 || resp.status === 504) && attempt === 0 && method === "GET") {
           await new Promise((r) => setTimeout(r, 250));
@@ -222,7 +230,7 @@
     return null;
   }
 
-  async function connect(onStep, isRetry = false) {
+  async function _doConnect(onStep, isRetry = false) {
     let parsed = SAP.parsePastedAuth(getCookie());
     if (!parsed.cookie) {
       onStep && onStep("Checking for auto-synced cookies…");
@@ -245,7 +253,7 @@
         onStep && onStep("Session expired. Checking for fresh cookies from extension…");
         const fresh = await fetchServerSyncedCookie();
         if (fresh && fresh.cookie && fresh.cookie !== parsed.cookie) {
-          return connect(onStep, true);
+          return _doConnect(onStep, true);
         }
       }
       const err = new Error(isExp ? "SAP session expired. Refresh (F5) your open SAP tab and the extension will sync a fresh cookie automatically!" : (getRes.error || `SAP connection failed (${getRes.status})`));
@@ -255,18 +263,21 @@
 
     let cookie = SAP.mergeCookies(parsed.cookie, getRes.setCookie);
     const htmlText = SAP.decodeHtmlEntities(getRes.body);
-    if (htmlText.includes("SAMLRequest") || htmlText.includes("SAML2")) {
-      const err = new Error("SAP session expired. Paste a fresh cookie in Settings.");
-      err.code = "EXPIRED";
-      throw err;
-    }
-    const ctx = htmlText.match(/sap-contextid=([^"&'\s>]+)/i);
-    const sec =
+    const isSamlHtml = htmlText.includes("SAMLRequest") || htmlText.includes("SAML2");
+    const ctx = isSamlHtml ? null : htmlText.match(/sap-contextid=([^"&'\s>]+)/i);
+    const sec = isSamlHtml ? null : (
       htmlText.match(/name=["']sap-wd-secure-id["'][^>]*value=["']([^"']+)["']/i) ||
       htmlText.match(/value=["']([^"']+)["'][^>]*name=["']sap-wd-secure-id["']/i) ||
-      htmlText.match(/sap-wd-secure-id["'\s:=]+([A-F0-9]{16,64})/i);
-    if (!ctx || !sec) {
-      const err = new Error("SAP did not return a session context. The cookie may be invalid or expired.");
+      htmlText.match(/sap-wd-secure-id["'\s:=]+([A-F0-9]{16,64})/i)
+    );
+    if (isSamlHtml || !ctx || !sec) {
+      if (!isRetry) {
+        const fresh = await fetchServerSyncedCookie();
+        if (fresh && fresh.cookie && fresh.cookie !== parsed.cookie) {
+          return _doConnect(onStep, true);
+        }
+      }
+      const err = new Error(isSamlHtml ? "SAP session expired. Paste a fresh cookie in Settings." : "SAP did not return a session context. The cookie may be invalid or expired.");
       err.code = "EXPIRED";
       throw err;
     }
@@ -288,8 +299,40 @@
       screen: "SEARCH",
       backFromHistoryBtn: null,
       backToSearchBtn: null,
+      lastActivityAt: Date.now(),
     };
     return session;
+  }
+
+  function connect(onStep, isRetry = false) {
+    if (!isRetry && inFlightConnect) return inFlightConnect;
+    const p = _doConnect(onStep, isRetry);
+    if (!isRetry) {
+      inFlightConnect = p.finally(() => {
+        if (inFlightConnect === p) inFlightConnect = null;
+      });
+    }
+    return p;
+  }
+
+  function prewarmSession(force = false) {
+    if (!hasCookie()) return Promise.resolve(null);
+    if (!force && session && !isSessionStale()) return Promise.resolve(session);
+    return withSapLock(async () => {
+      if (!force && session && !isSessionStale()) return session;
+      return connect(null);
+    }).catch(() => null);
+  }
+
+  function scheduleBackgroundReturnToSearch(mySeq) {
+    setTimeout(() => {
+      if (sapActivitySeq !== mySeq) return;
+      if (!session || session.screen !== "HISTORY" || isSessionStale()) return;
+      withSapLock(async () => {
+        if (sapActivitySeq !== mySeq || !session || session.screen !== "HISTORY" || isSessionStale()) return;
+        await ensureSearchScreen();
+      }).catch(() => {});
+    }, 120);
   }
 
   /**
@@ -297,8 +340,11 @@
    * instead of creating a brand-new SAP session (~1.5s) and exhausting server context slots!
    */
   async function ensureSearchScreen(onStep) {
-    if (!session) return connect(onStep);
-    if (session.screen === "SEARCH") return session;
+    if (!session || isSessionStale()) return connect(onStep);
+    if (session.screen === "SEARCH") {
+      session.lastActivityAt = Date.now();
+      return session;
+    }
 
     try {
       if (session.screen === "HISTORY" && session.backFromHistoryBtn) {
@@ -314,6 +360,7 @@
           const detAfter = SAP.parseStudentDetailScreen(vdom, bhRes.body);
           session.backToSearchBtn = (detAfter.menuIds && detAfter.menuIds.backToSearchBtn) || session.backToSearchBtn;
           session.screen = "DETAIL";
+          session.lastActivityAt = Date.now();
         } else {
           return connect(onStep);
         }
@@ -334,6 +381,7 @@
           session.screen = "SEARCH";
           session.backFromHistoryBtn = null;
           session.backToSearchBtn = null;
+          session.lastActivityAt = Date.now();
           dirty.clear();
           return session;
         }
@@ -403,6 +451,7 @@
 
   function search(rawQuery, onStep) {
     return withSapLock(async () => {
+      sapActivitySeq++;
       const det = detectQuery(rawQuery);
       if (!det) throw new Error("Enter a Student ID, phone number, or email.");
       let sess = await ensureSearchScreen(onStep);
@@ -438,12 +487,14 @@
             altParsed = await fetchAllTablePages(sess, altRes.body, altParsed, onStep);
             if (altParsed.length > 0) {
               lastCriteria = altCriteria;
+              sess.lastActivityAt = Date.now();
               return { detected: altDet, results: altParsed };
             }
           }
         }
       }
 
+      sess.lastActivityAt = Date.now();
       return { detected: det, results: parsedResults };
     });
   }
@@ -689,6 +740,7 @@
 
   function openStudent(row, onStep, onUpdate) {
     return withSapLock(async () => {
+      const myActivitySeq = ++sapActivitySeq;
       let sess = session;
       let linkId = row.linkId;
       const studentId = String(row.studentNumber || row.studentId || "").padStart(10, "0");
@@ -941,6 +993,8 @@
         .catch((e) => {
           accountBalance = { ...accountBalance, loading: false };
           console.warn("Could not parse account balance:", e);
+          profile = buildProfile(det, notesData, recLevelData, accountBalance, currentBookings);
+          onUpdate && onUpdate({ profile, bookings: currentBookings, isPartial: !isFinished });
           return accountBalance;
         });
 
@@ -1158,7 +1212,9 @@
         historyError = e.message;
       }
       isFinished = true;
-      await fpl9Promise;
+      await Promise.race([fpl9Promise, new Promise((resolve) => setTimeout(resolve, 300))]);
+      if (sess) sess.lastActivityAt = Date.now();
+      scheduleBackgroundReturnToSearch(myActivitySeq);
       profile = buildProfile(det, notesData, recLevelData, accountBalance, bookings);
       return { profile, bookings, historyError, fetchedAt: new Date() };
     });
@@ -1209,6 +1265,8 @@
       }
     },
     isConnected: () => !!session,
+    isSessionStale,
+    prewarmSession,
     isExtensionBridgeActive: () => extensionBridgeAvailable,
     pingExtensionBridge: () => pingExtensionBridge(350),
     _internal: {
