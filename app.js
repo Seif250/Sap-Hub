@@ -1718,7 +1718,7 @@
   // Student Lookup screen
   // ==========================================================================
   function LookupScreen({ ctx }) {
-    const { query, setQuery, runSearch, clear, loading, step, error, setError, results, current, pick, recentStudents, model, pricing, rebookableInfo, seatCheckMap, onCheckSeats, onBookAvailableSeat, inputRef, cache, openSettings, bookingOpen, onToggleBooking, onRebookCancelled, onInspectBooking, onRefreshBalance, balanceRefreshing, setPage, studentTab, setStudentTab } = ctx;
+    const { query, setQuery, runSearch, clear, loading, step, error, setError, results, current, pick, onPickRecent, recentStudents, model, pricing, rebookableInfo, seatCheckMap, onCheckSeats, onBookAvailableSeat, inputRef, cache, openSettings, bookingOpen, onToggleBooking, onRebookCancelled, onInspectBooking, onRefreshBalance, balanceRefreshing, setPage, studentTab, setStudentTab } = ctx;
     const tab = studentTab || "history";
     const setTab = setStudentTab || (() => {});
     useEffect(() => { setTab("history"); }, [current && current.profile && current.profile.studentId]);
@@ -1730,19 +1730,19 @@
           <span className="muted font-semibold uppercase tracking-wider text-[10px]">Recent:</span>
           ${recentStudents.map((rs) => {
             const active = current && current.profile && String(current.profile.studentId).padStart(10, "0") === rs.studentNumber;
+            const labelName = SAPC.formatStudentName(rs.fullName) || rs.fullName;
             return html`<button
               key=${rs.studentNumber}
               type="button"
-              onClick=${() => pick(rs)}
-              className=${`px-2 py-0.5 rounded-full border text-[11px] transition-all inline-flex items-center gap-1 ${
+              onClick=${() => (onPickRecent || pick)(rs)}
+              className=${`px-2.5 py-0.5 rounded-full border text-[11px] transition-all inline-flex items-center ${
                 active
                   ? "bg-blue-600 text-white border-blue-600 font-semibold shadow-2xs"
                   : "bg-white text-slate-700 border-slate-200 hover:border-blue-300 hover:text-blue-700"
               }`}
-              title=${`Switch instantly to ${rs.fullName} (${rs.studentNumber})`}
+              title=${`Switch instantly to ${labelName} (ID ${rs.studentNumber})`}
             >
-              <span className="truncate max-w-[140px]">${rs.fullName}</span>
-              <span className=${`font-mono text-[9.5px] ${active ? "text-blue-100" : "text-slate-400"}`}>${rs.studentNumber.slice(-4)}</span>
+              <span className="truncate max-w-[160px]">${labelName}</span>
             </button>`;
           })}
         </div>
@@ -2122,6 +2122,8 @@
     const [current, setCurrent] = useState(null); // { profile, bookings, source, fetchedAt, historyError }
     const [cache, setCache] = useState({});
     const [recentStudents, setRecentStudents] = useState([]);
+    const [familyGroups, setFamilyGroups] = useState({});
+    const [studentFamilyMap, setStudentFamilyMap] = useState({});
     const [syncStatus, setSyncStatus] = useState(null);
     const [bookingWorkspaces, setBookingWorkspaces] = useState({});
     const [bookingInitialClasses, setBookingInitialClasses] = useState(null);
@@ -2133,6 +2135,10 @@
     const [toast, setToast] = useState(null);
     const inputRef = useRef(null);
     const searchSeqRef = useRef(0);
+    const recentStudentsRef = useRef([]);
+    const familyGroupsRef = useRef({});
+    const studentFamilyMapRef = useRef({});
+    const resultsRef = useRef(null);
 
     // Auto-dismiss toast after 7s
     useEffect(() => {
@@ -2247,9 +2253,24 @@
       updateBookingWorkspace(cleanId, { isOpen: false });
     }
 
+    const siblingResolution = useMemo(() => {
+      if (SAPC.resolveSiblingGroupMembers) {
+        return SAPC.resolveSiblingGroupMembers({
+          activeStudentId,
+          currentResults: results,
+          familyGroups,
+          studentFamilyMap,
+          cache,
+          recentStudents,
+        });
+      }
+      return { members: [], siblingIds: new Set(), isDuplicateSameStudent: false };
+    }, [activeStudentId, results, familyGroups, studentFamilyMap, cache, recentStudents]);
+
     const otherChildrenWorkspaces = useMemo(() => {
+      if (!siblingResolution || !siblingResolution.siblingIds || siblingResolution.siblingIds.size === 0) return [];
       return Object.entries(bookingWorkspaces)
-        .filter(([wsId, ws]) => wsId !== activeStudentId && ws && Array.isArray(ws.classesList) && ws.classesList.length > 0)
+        .filter(([wsId, ws]) => wsId !== activeStudentId && siblingResolution.siblingIds.has(wsId) && ws && Array.isArray(ws.classesList) && ws.classesList.length > 0)
         .map(([wsId, ws]) => {
           const cachedRec = cache[wsId];
           const prof = cachedRec && cachedRec.profile;
@@ -2264,64 +2285,146 @@
             classesList: ws.classesList,
           };
         });
-    }, [bookingWorkspaces, activeStudentId, cache, results]);
+    }, [bookingWorkspaces, activeStudentId, siblingResolution, cache, results]);
 
     const familyChildrenList = useMemo(() => {
-      const map = new Map();
-      (results || []).forEach((r) => {
-        const sid = String(r.studentNumber || r.studentId || "").padStart(10, "0");
-        if (!sid || sid === "0000000000") return;
+      if (!siblingResolution || siblingResolution.isDuplicateSameStudent || !Array.isArray(siblingResolution.members) || siblingResolution.members.length <= 1) {
+        return [];
+      }
+      return siblingResolution.members.map((m) => {
+        const sid = m.studentId;
         const cRec = cache[sid];
         const ws = bookingWorkspaces[sid];
         const prof = cRec && cRec.profile;
-        const fullName = SAPC.formatStudentName((prof && prof.fullName) || r.fullName || `${r.firstName || ""} ${r.lastName || ""}` || sid);
         const derivedM = prof ? deriveStudent(prof, cRec.bookings, results) : null;
-        map.set(sid, {
-          ...r,
-          studentNumber: sid,
-          studentId: sid,
-          fullName,
-          firstName: (prof && prof.firstName) || fullName.split(/\s+/)[0] || sid,
+        return {
+          ...m,
           level: (derivedM && (derivedM.recommendedBookingLevel || derivedM.level)) || (ws && ws.level) || "",
           loadedCount: ws && Array.isArray(ws.classesList) ? ws.classesList.length : 0,
           hasOpenWindow: Boolean(ws && ws.isOpen),
-        });
+        };
       });
-      Object.entries(bookingWorkspaces).forEach(([sid, ws]) => {
-        if (map.has(sid)) return;
-        const cRec = cache[sid];
-        const prof = cRec && cRec.profile;
-        const fullName = SAPC.formatStudentName((prof && prof.fullName) || (ws && ws.studentName) || sid);
-        const derivedM = prof ? deriveStudent(prof, cRec.bookings, results) : null;
-        map.set(sid, {
-          studentNumber: sid,
-          studentId: sid,
-          fullName,
-          firstName: (prof && prof.firstName) || fullName.split(/\s+/)[0] || sid,
-          dob: prof ? prof.dob : "",
-          teachingCentre: prof ? prof.teachingCentre : "",
-          level: (derivedM && (derivedM.recommendedBookingLevel || derivedM.level)) || (ws && ws.level) || "",
-          loadedCount: ws && Array.isArray(ws.classesList) ? ws.classesList.length : 0,
-          hasOpenWindow: Boolean(ws && ws.isOpen),
-        });
-      });
-      return Array.from(map.values());
-    }, [results, cache, bookingWorkspaces]);
+    }, [siblingResolution, cache, bookingWorkspaces, results]);
 
-    async function openRow(row, seq = searchSeqRef.current, forceReload = false) {
+    function recordRecentAndPrune(entry, activeFamilyList) {
+      if (!entry || !entry.studentNumber) return;
+      const activeGroupIds = (Array.isArray(activeFamilyList) ? activeFamilyList : [entry])
+        .map((r) => String((r && (r.studentNumber || r.studentId)) || "").padStart(10, "0"))
+        .filter((id) => id && id !== "0000000000");
+      const nextRecent = SAPC.updateRecentStudentsList
+        ? SAPC.updateRecentStudentsList(recentStudentsRef.current, entry, { maxCount: 5, activeGroupIds })
+        : [entry, ...recentStudentsRef.current.filter((x) => x.studentNumber !== entry.studentNumber)].slice(0, 5);
+      recentStudentsRef.current = nextRecent;
+      setRecentStudents(nextRecent);
+
+      const retainedIds = new Set(nextRecent.map((x) => x.studentNumber));
+      activeGroupIds.forEach((id) => retainedIds.add(id));
+
+      setBookingWorkspaces((prev) => {
+        let changed = false;
+        const next = {};
+        Object.keys(prev).forEach((k) => {
+          if (retainedIds.has(k)) next[k] = prev[k];
+          else changed = true;
+        });
+        return changed ? next : prev;
+      });
+      setCache((prev) => {
+        let changed = false;
+        const next = {};
+        Object.keys(prev).forEach((k) => {
+          if (retainedIds.has(k)) next[k] = prev[k];
+          else changed = true;
+        });
+        return changed ? next : prev;
+      });
+      setRegDetailsCache((prev) => {
+        let changed = false;
+        const next = {};
+        Object.keys(prev).forEach((k) => {
+          const sid = k.split("|")[0];
+          if (retainedIds.has(sid)) next[k] = prev[k];
+          else changed = true;
+        });
+        return changed ? next : prev;
+      });
+      setSeatCheckMap((prev) => {
+        let changed = false;
+        const next = {};
+        Object.keys(prev).forEach((k) => {
+          const item = prev[k];
+          if (!item || !item.studentId || retainedIds.has(item.studentId)) next[k] = item;
+          else changed = true;
+        });
+        return changed ? next : prev;
+      });
+      if (Svc.pruneBalanceCache) Svc.pruneBalanceCache(retainedIds);
+
+      const curGroups = familyGroupsRef.current || {};
+      const nextGroups = {};
+      let grpChanged = false;
+      Object.keys(curGroups).forEach((gid) => {
+        const members = curGroups[gid];
+        const anyRetained = Array.isArray(members) && members.some((m) => retainedIds.has(String(m.studentNumber || m.studentId || "").padStart(10, "0")));
+        if (anyRetained) nextGroups[gid] = members;
+        else grpChanged = true;
+      });
+      if (grpChanged) {
+        familyGroupsRef.current = nextGroups;
+        setFamilyGroups(nextGroups);
+      }
+
+      const curMap = studentFamilyMapRef.current || {};
+      const nextMap = {};
+      let mapChanged = false;
+      Object.keys(curMap).forEach((sid) => {
+        if (retainedIds.has(sid) && nextGroups[curMap[sid]]) nextMap[sid] = curMap[sid];
+        else mapChanged = true;
+      });
+      if (mapChanged) {
+        studentFamilyMapRef.current = nextMap;
+        setStudentFamilyMap(nextMap);
+      }
+    }
+
+    async function openRow(row, seq = searchSeqRef.current, forceReload = false, opts = {}) {
       const sId = String(row.studentNumber || row.studentId || "").padStart(10, "0");
       if (Svc.getActiveRegStudentId && Svc.getActiveRegStudentId() && Svc.getActiveRegStudentId() !== sId && Svc.releaseRegistrationSession) {
         Svc.releaseRegistrationSession().catch(() => {});
       }
+
+      const fgId = opts.familyGroupId || row.familyGroupId || studentFamilyMapRef.current[sId] || "";
+      let activeFamilyList = opts.activeFamilyList;
+      if (!Array.isArray(activeFamilyList) || activeFamilyList.length === 0) {
+        if (fgId && Array.isArray(familyGroupsRef.current[fgId])) {
+          activeFamilyList = familyGroupsRef.current[fgId];
+        } else if (Array.isArray(resultsRef.current) && resultsRef.current.some((r) => String(r.studentNumber || r.studentId || "").padStart(10, "0") === sId)) {
+          activeFamilyList = resultsRef.current;
+        } else {
+          activeFamilyList = [{ ...row, studentNumber: sId, studentId: sId, familyGroupId: fgId }];
+        }
+      }
+
+      const makeRecentEntry = (prof) => ({
+        studentNumber: sId,
+        studentId: sId,
+        fullName: SAPC.formatStudentName((prof && prof.fullName) || row.fullName || `${row.firstName || ""} ${row.lastName || ""}` || sId) || sId,
+        dob: (prof && prof.dob) || row.dob || "",
+        teachingCentre: (prof && prof.teachingCentre) || row.teachingCentre || "",
+        familyGroupId: fgId,
+      });
+
       // Instant tab switch from memory cache if already fetched!
       if (!forceReload && cache[sId] && !cache[sId].isPartial) {
         setCurrent(cache[sId]);
+        recordRecentAndPrune(makeRecentEntry(cache[sId].profile), activeFamilyList);
         return;
       }
 
       // 1. Immediately show initial student card from row info so user sees it right away!
       const initialRec = cache[sId] || makeInitialRecord(row);
       setCurrent(initialRec);
+      recordRecentAndPrune(makeRecentEntry(initialRec.profile), activeFamilyList);
       setLoading(true);
 
       try {
@@ -2345,16 +2448,7 @@
         if (seq !== searchSeqRef.current) return;
         const finalRec = { ...r, source: "live", isPartial: false };
         setCache((prev) => ({ ...prev, [sId]: finalRec }));
-        setRecentStudents((prev) => {
-          const entry = {
-            studentNumber: sId,
-            studentId: sId,
-            fullName: (finalRec.profile && finalRec.profile.fullName) || row.fullName || sId,
-            dob: (finalRec.profile && finalRec.profile.dob) || row.dob || "",
-            teachingCentre: (finalRec.profile && finalRec.profile.teachingCentre) || row.teachingCentre || "",
-          };
-          return [entry, ...prev.filter((x) => x.studentNumber !== sId)].slice(0, 6);
-        });
+        recordRecentAndPrune(makeRecentEntry(finalRec.profile), activeFamilyList);
         setCurrent((curr) => {
           if (!curr || !curr.profile || String(curr.profile.studentId).padStart(10, "0") === sId) {
             return finalRec;
@@ -2410,19 +2504,38 @@
         setConn({ state: "connected", at: new Date() });
 
         if (!res || res.length === 0) {
+          resultsRef.current = [];
           setResults([]);
           setLoading(false);
           setStep("");
           return;
         }
 
-        // 1. Instantly display search results & student cards!
-        setResults(res);
+        // 1. Group this search result as a family context and display cards right away!
+        const groupId = `fg_${Date.now()}_${mySeq}`;
+        const normalizedRes = res.map((r) => {
+          const sid = String(r.studentNumber || r.studentId || "").padStart(10, "0");
+          return { ...r, studentNumber: sid, studentId: sid, familyGroupId: groupId };
+        });
+        const nextGroups = { ...(familyGroupsRef.current || {}), [groupId]: normalizedRes };
+        familyGroupsRef.current = nextGroups;
+        setFamilyGroups(nextGroups);
+        const nextMap = { ...(studentFamilyMapRef.current || {}) };
+        normalizedRes.forEach((r) => {
+          if (r.studentNumber && r.studentNumber !== "0000000000") {
+            nextMap[r.studentNumber] = groupId;
+          }
+        });
+        studentFamilyMapRef.current = nextMap;
+        setStudentFamilyMap(nextMap);
+
+        resultsRef.current = normalizedRes;
+        setResults(normalizedRes);
         setLoading(false);
         setStep("");
 
-        // 2. Open first student right away with progressive background streaming, then check duplicates if any!
-        await openRow(res[0], mySeq);
+        // 2. Open first student right away with progressive background streaming!
+        await openRow(normalizedRes[0], mySeq, false, { activeFamilyList: normalizedRes, familyGroupId: groupId });
         if (mySeq !== searchSeqRef.current) return;
 
         // Additional matches stay lightweight; fetch details only when selected.
@@ -2436,6 +2549,19 @@
       }
     }
 
+    function pickFromRecent(rs) {
+      if (!rs) return;
+      const rsId = String(rs.studentNumber || rs.studentId || "").padStart(10, "0");
+      const fgId = rs.familyGroupId || (studentFamilyMapRef.current && studentFamilyMapRef.current[rsId]) || "";
+      const grp = fgId && familyGroupsRef.current ? familyGroupsRef.current[fgId] : null;
+      const hasGrp = Array.isArray(grp) && grp.length > 0 && grp.some((m) => String(m.studentNumber || m.studentId || "").padStart(10, "0") === rsId);
+      const nextRes = hasGrp ? grp : [{ ...rs, studentNumber: rsId, studentId: rsId }];
+      resultsRef.current = nextRes;
+      setResults(nextRes);
+      setError(null);
+      openRow(rs, searchSeqRef.current, false, { activeFamilyList: nextRes, familyGroupId: hasGrp ? fgId : "" });
+    }
+
     async function refreshSession() {
       if (!Svc.hasCookie()) { setSettings(true); return; }
       setRefreshing(true); Svc.reset();
@@ -2446,7 +2572,23 @@
     // Deep link: http://localhost:8787/#q=<id|phone|email> runs the search on load
     useEffect(() => { if (query) runSearch(); }, []);
 
-    const clear = () => { setQuery(""); setResults(null); setCurrent(null); setCache({}); setBookingWorkspaces({}); setError(null); inputRef.current && inputRef.current.focus(); };
+    const clear = () => {
+      setQuery("");
+      resultsRef.current = null;
+      setResults(null);
+      setCurrent(null);
+      setCache({});
+      setBookingWorkspaces({});
+      setRegDetailsCache({});
+      setSeatCheckMap({});
+      if (Svc.invalidateBalanceCache) Svc.invalidateBalanceCache();
+      familyGroupsRef.current = {};
+      setFamilyGroups({});
+      studentFamilyMapRef.current = {};
+      setStudentFamilyMap({});
+      setError(null);
+      inputRef.current && inputRef.current.focus();
+    };
 
     function handleRebookCancelled(classesOrList) {
       const list = (Array.isArray(classesOrList) ? classesOrList : [classesOrList]).filter(Boolean);
@@ -2733,7 +2875,7 @@
       const key = SAPC.getBookingRebookKey ? SAPC.getBookingRebookKey(booking) : `${booking.className}|${booking.status}`;
       setSeatCheckMap((prev) => ({
         ...prev,
-        [key]: { ...(prev[key] || {}), loading: true, error: "" },
+        [key]: { ...(prev[key] || {}), studentId: sId, loading: true, error: "" },
       }));
       try {
         const result = await Svc.checkClassSeatAvailability({
@@ -2743,12 +2885,12 @@
         });
         setSeatCheckMap((prev) => ({
           ...prev,
-          [key]: { loading: false, result, error: "" },
+          [key]: { studentId: sId, loading: false, result, error: "" },
         }));
       } catch (err) {
         setSeatCheckMap((prev) => ({
           ...prev,
-          [key]: { loading: false, result: prev[key] && prev[key].result, error: err.message || "Failed to check seat availability" },
+          [key]: { studentId: sId, loading: false, result: prev[key] && prev[key].result, error: err.message || "Failed to check seat availability" },
         }));
       }
     }
@@ -2770,7 +2912,7 @@
 
     const ctx = { query, setQuery, runSearch, clear, loading, step, error, setError, results, current, model, pricing, rebookableInfo, seatCheckMap, onCheckSeats: handleCheckSeats, onBookAvailableSeat: handleBookAvailableSeat, inputRef, cache,
       recentStudents,
-      pick: (r) => openRow(r), openSettings: () => setSettings(true),
+      pick: (r) => openRow(r), onPickRecent: pickFromRecent, openSettings: () => setSettings(true),
       bookingOpen, onToggleBooking: () => bookingOpen ? closeBookingForStudent(activeStudentId) : openBookingForStudent(activeStudentId),
       onRebookCancelled: handleRebookCancelled,
       onInspectBooking: (b) => setSelectedBookingDetail(b),

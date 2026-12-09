@@ -14,6 +14,21 @@
   const dirty = new Set();
   const fpl9Cache = new Map(); // studentId -> { data, ts }
   const FPL9_TTL_MS = 60000;
+  const MAX_FPL9_CACHE = 12;
+
+  function setBoundedFpl9Cache(cleanId, data) {
+    const now = Date.now();
+    for (const [k, v] of fpl9Cache.entries()) {
+      if (!v || now - v.ts >= FPL9_TTL_MS) fpl9Cache.delete(k);
+    }
+    fpl9Cache.delete(cleanId);
+    fpl9Cache.set(cleanId, { data, ts: now });
+    while (fpl9Cache.size > MAX_FPL9_CACHE) {
+      const oldestKey = fpl9Cache.keys().next().value;
+      if (oldestKey === undefined) break;
+      fpl9Cache.delete(oldestKey);
+    }
+  }
 
   /** Serializes all SAP Web Dynpro operations so parallel UI calls never collide on the same session */
   function withSapLock(fn) {
@@ -521,7 +536,7 @@
               const parsedBal = SAP.parseAccountBalance(bodyStr);
               releaseWebGui();
               if (parsedBal && parsedBal.fetchedFromSap) {
-                fpl9Cache.set(cleanId, { data: parsedBal, ts: Date.now() });
+                setBoundedFpl9Cache(cleanId, parsedBal);
                 return parsedBal;
               }
             }
@@ -1183,6 +1198,15 @@
     invalidateBalanceCache: (studentId) => {
       if (studentId) fpl9Cache.delete(String(studentId).padStart(10, "0"));
       else fpl9Cache.clear();
+    },
+    pruneBalanceCache: (retainedIds) => {
+      const now = Date.now();
+      const keepSet = retainedIds instanceof Set ? retainedIds : new Set(Array.isArray(retainedIds) ? retainedIds : []);
+      for (const [k, v] of fpl9Cache.entries()) {
+        if (!v || now - v.ts >= FPL9_TTL_MS || (keepSet.size > 0 && !keepSet.has(k))) {
+          fpl9Cache.delete(k);
+        }
+      }
     },
     isConnected: () => !!session,
     isExtensionBridgeActive: () => extensionBridgeAvailable,

@@ -1148,7 +1148,7 @@
                   </span>
                   ${familyChildren && familyChildren.length > 1 && onSwitchStudent && html`
                     <span className="inline-flex items-center gap-1 flex-wrap" onMouseDown=${(e) => e.stopPropagation()}>
-                      <span className="text-[10px] text-blue-200/80 uppercase tracking-wider font-semibold ml-1">Family:</span>
+                      <span className="text-[10px] text-blue-200/80 uppercase tracking-wider font-semibold ml-1">Siblings:</span>
                       ${familyChildren.map((fc) => {
                         const isCur = fc.studentId === studentId;
                         return html`<button
@@ -1164,9 +1164,7 @@
                         >
                           <span>${fc.firstName}</span>
                           ${fc.loadedCount > 0 && html`
-                            <span className=${`px-1 rounded-full text-[9.5px] font-mono ${isCur ? "bg-blue-100 text-blue-800" : "bg-emerald-400/25 text-emerald-100"}`}>
-                              ${fc.loadedCount}
-                            </span>
+                            <span className=${`w-1.5 h-1.5 rounded-full shrink-0 ${isCur ? "bg-emerald-600" : "bg-emerald-300"}`}></span>
                           `}
                         </button>`;
                       })}

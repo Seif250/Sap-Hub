@@ -899,6 +899,153 @@
     );
 
     // =========================================================================
+    // 5g. Recent Students Max-5 LRU, Large-Account >5 Retention & Strict Sibling Filtering (v10.1)
+    // =========================================================================
+    if (SAP && SAP.updateRecentStudentsList && SAP.resolveSiblingGroupMembers) {
+      let recList = [];
+      const mkEntry = (id, name, fg) => ({
+        studentNumber: id,
+        studentId: id,
+        fullName: name,
+        familyGroupId: fg || "",
+      });
+
+      // 1. Add 5 normal distinct searches -> keeps max 5 with newest at index 0
+      for (let i = 1; i <= 5; i++) {
+        recList = SAP.updateRecentStudentsList(recList, mkEntry(`006100000${i}`, `Student ${i}`), {
+          maxCount: 5,
+          activeGroupIds: [`006100000${i}`],
+        });
+      }
+      // Add Student 6 -> Student 1 (oldest #5) is evicted, Student 6 becomes #1
+      recList = SAP.updateRecentStudentsList(recList, mkEntry("0061000006", "Student 6"), {
+        maxCount: 5,
+        activeGroupIds: ["0061000006"],
+      });
+      // Re-open Student 3 -> Student 3 moves to #1 without duplicating or evicting anyone
+      recList = SAP.updateRecentStudentsList(recList, mkEntry("0061000003", "Student 3"), {
+        maxCount: 5,
+        activeGroupIds: ["0061000003"],
+      });
+      const orderBasicOk =
+        recList.length === 5 &&
+        recList[0].studentNumber === "0061000003" &&
+        recList[1].studentNumber === "0061000006" &&
+        !recList.some((x) => x.studentNumber === "0061000001");
+
+      // 2. Large account with 7 people (>5) viewed in same group -> keeps all 7 while staying in that account
+      const bigGroupIds = [1, 2, 3, 4, 5, 6, 7].map((n) => `006200000${n}`);
+      let bigList = recList.slice();
+      bigGroupIds.forEach((gid, idx) => {
+        bigList = SAP.updateRecentStudentsList(bigList, mkEntry(gid, `BigFam Kid ${idx + 1}`, "fg_big"), {
+          maxCount: 5,
+          activeGroupIds: bigGroupIds,
+        });
+      });
+      const keptAllSevenOk = bigList.length === 7 && bigList[0].studentNumber === "0062000007";
+
+      // 3. Next search (unrelated solo Student Z) snaps Recent back to 5, Student Z at #1, oldest evicted
+      const afterNextSearch = SAP.updateRecentStudentsList(bigList, mkEntry("0063000001", "Student Z", "fg_z"), {
+        maxCount: 5,
+        activeGroupIds: ["0063000001"],
+      });
+      const trimmedBackToFiveOk =
+        afterNextSearch.length === 5 &&
+        afterNextSearch[0].studentNumber === "0063000001" &&
+        afterNextSearch[1].studentNumber === "0062000007" &&
+        !afterNextSearch.some((x) => x.studentNumber === "0062000001");
+
+      assert(
+        "Recent Students Max-5 & Large-Account LRU",
+        "Keeps max 5 (newest #1, shifts others), preserves >5 members of active large account, trims back to 5 on next search",
+        Boolean(orderBasicOk && keptAllSevenOk && trimmedBackToFiveOk),
+        `basicLen=${recList.length}, first=${recList[0].studentNumber}, bigLen=${bigList.length}, afterNextLen=${afterNextSearch.length}`
+      );
+
+      // 4. Strict sibling filtering: never leaks unrelated recent students, blocks duplicate same-student, links siblings by verified contact
+      const mockGroups = {
+        fg_fam: [
+          { studentNumber: "0064000001", fullName: "Ziena Fahd", familyGroupId: "fg_fam" },
+          { studentNumber: "0064000002", fullName: "Omar Fahd", familyGroupId: "fg_fam" },
+        ],
+        fg_dup: [
+          { studentNumber: "0065000001", fullName: "Alaa Hussein", familyGroupId: "fg_dup" },
+          { studentNumber: "0065000002", fullName: "Alaa Hussein", familyGroupId: "fg_dup" },
+        ],
+        fg_solo: [
+          { studentNumber: "0066000001", fullName: "Mahmoud Amr", familyGroupId: "fg_solo" },
+        ],
+      };
+      const mockMap = {
+        "0064000001": "fg_fam",
+        "0064000002": "fg_fam",
+        "0065000001": "fg_dup",
+        "0065000002": "fg_dup",
+        "0066000001": "fg_solo",
+      };
+      const mockCache = {
+        "0066000001": { profile: { studentId: "0066000001", fullName: "Mahmoud Amr", phone: "01012345678", email: "parent@testdomain.org" } },
+        "0067000001": { profile: { studentId: "0067000001", fullName: "Youssef Amr", phone: "+20 1012345678", email: "" } },
+        "0068000001": { profile: { studentId: "0068000001", fullName: "Stranger Student", phone: "01099998888", email: "noreply@britishcouncil.org" } },
+      };
+
+      const resFam = SAP.resolveSiblingGroupMembers({
+        activeStudentId: "0064000001",
+        currentResults: mockGroups.fg_fam,
+        familyGroups: mockGroups,
+        studentFamilyMap: mockMap,
+        cache: mockCache,
+        recentStudents: [{ studentNumber: "0068000001", fullName: "Stranger Student" }],
+      });
+      const resDup = SAP.resolveSiblingGroupMembers({
+        activeStudentId: "0065000001",
+        currentResults: mockGroups.fg_dup,
+        familyGroups: mockGroups,
+        studentFamilyMap: mockMap,
+        cache: mockCache,
+        recentStudents: [],
+      });
+      const resSoloNoLeak = SAP.resolveSiblingGroupMembers({
+        activeStudentId: "0068000001",
+        currentResults: [{ studentNumber: "0068000001", fullName: "Stranger Student" }],
+        familyGroups: mockGroups,
+        studentFamilyMap: mockMap,
+        cache: mockCache,
+        recentStudents: [
+          { studentNumber: "0064000001", fullName: "Ziena Fahd" },
+          { studentNumber: "0064000002", fullName: "Omar Fahd" },
+        ],
+      });
+      const resIdSiblings = SAP.resolveSiblingGroupMembers({
+        activeStudentId: "0066000001",
+        currentResults: mockGroups.fg_solo,
+        familyGroups: mockGroups,
+        studentFamilyMap: mockMap,
+        cache: mockCache,
+        recentStudents: [
+          { studentNumber: "0067000001", fullName: "Youssef Amr" },
+          { studentNumber: "0068000001", fullName: "Stranger Student" },
+        ],
+      });
+
+      assert(
+        "Strict Sibling Filtering",
+        "Shows only real siblings, excludes unrelated recent searches, suppresses duplicate same-student accounts, and links separately searched siblings sharing phone",
+        Boolean(
+          resFam.members.length === 2 &&
+            resFam.siblingIds.has("0064000002") &&
+            !resFam.siblingIds.has("0068000001") &&
+            resDup.isDuplicateSameStudent === true &&
+            resDup.members.length === 0 &&
+            resSoloNoLeak.members.length === 0 &&
+            resIdSiblings.siblingIds.has("0067000001") &&
+            !resIdSiblings.siblingIds.has("0068000001")
+        ),
+        `fam=${resFam.members.length}, dup=${resDup.isDuplicateSameStudent}, solo=${resSoloNoLeak.members.length}, phoneLinked=${Array.from(resIdSiblings.siblingIds).join(",")}`
+      );
+    }
+
+    // =========================================================================
     // 6. Optional Live SAP FPL9 Smoke Test (when options.live === true)
     // =========================================================================
     if (options.live && Svc && Svc.fetchStudentAccountBalance) {

@@ -35,6 +35,21 @@
   let lastGuardiansByStudent = {};
   const scheduleCache = new Map(); // cacheKey -> { data, ts }
   const SCHEDULE_CACHE_TTL_MS = 300000; // 5 minutes
+  const MAX_SCHEDULE_CACHE = 24;
+
+  function setBoundedScheduleCache(key, data) {
+    const now = Date.now();
+    for (const [k, v] of scheduleCache.entries()) {
+      if (!v || now - v.ts >= SCHEDULE_CACHE_TTL_MS) scheduleCache.delete(k);
+    }
+    scheduleCache.delete(key);
+    scheduleCache.set(key, { data, ts: now });
+    while (scheduleCache.size > MAX_SCHEDULE_CACHE) {
+      const oldestKey = scheduleCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      scheduleCache.delete(oldestKey);
+    }
+  }
 
   /**
    * Extracts total row count (crc / aria-rowcount / iContentRowCount) specifically for the
@@ -772,7 +787,7 @@
       onPartialClasses(allClasses.slice(), { loaded: allClasses.length, total: allClasses.length, done: true });
     }
     if (allClasses.length > 0) {
-      scheduleCache.set(schedKey, { data: resultPayload, ts: Date.now() });
+      setBoundedScheduleCache(schedKey, resultPayload);
     }
     return resultPayload;
   }

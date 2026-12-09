@@ -2458,6 +2458,177 @@
     };
   }
 
+  function padStudentId10(rawId) {
+    const clean = String(rawId || "").trim();
+    if (!clean) return "";
+    const padded = clean.padStart(10, "0");
+    return /^0+$/.test(padded) ? "" : padded;
+  }
+
+  function normalizeContactPhone(raw) {
+    let digits = String(raw || "").replace(/\D+/g, "");
+    if (!digits) return "";
+    if (digits.startsWith("0020") && digits.length >= 12) digits = digits.slice(4);
+    else if (digits.startsWith("20") && digits.length >= 11) digits = digits.slice(2);
+    if (digits.startsWith("0") && digits.length >= 10) digits = digits.slice(1);
+    if (digits.length < 9 || /^(\d)\1+$/.test(digits)) return "";
+    return digits;
+  }
+
+  function normalizeContactEmail(raw) {
+    const email = String(raw || "").trim().toLowerCase();
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return "";
+    if (/britishcouncil\.|noemail|no-email|none@|na@|test@|example\.|unknown@/i.test(email)) return "";
+    return email;
+  }
+
+  function updateRecentStudentsList(prevList, entry, opts = {}) {
+    const maxCount = Number.isFinite(opts.maxCount) && opts.maxCount > 0 ? Math.floor(opts.maxCount) : 5;
+    const prev = Array.isArray(prevList) ? prevList : [];
+    const sId = padStudentId10(entry && (entry.studentNumber || entry.studentId));
+    if (!sId) return prev.slice(0, maxCount);
+
+    const normalizedEntry = {
+      ...entry,
+      studentNumber: sId,
+      studentId: sId,
+    };
+
+    const deduped = prev.filter((x) => padStudentId10(x && (x.studentNumber || x.studentId)) !== sId);
+    const result = [normalizedEntry, ...deduped];
+
+    const activeSet = new Set();
+    const rawGroup = opts.activeGroupIds;
+    if (rawGroup) {
+      rawGroup.forEach((id) => {
+        const pid = padStudentId10(id);
+        if (pid) activeSet.add(pid);
+      });
+    }
+
+    const activeCount = result.filter((x) => activeSet.has(padStudentId10(x.studentNumber || x.studentId))).length;
+    const targetLen = Math.max(maxCount, activeCount);
+
+    while (result.length > targetLen) {
+      let dropIdx = -1;
+      for (let i = result.length - 1; i >= 0; i--) {
+        const xId = padStudentId10(result[i].studentNumber || result[i].studentId);
+        if (!activeSet.has(xId)) {
+          dropIdx = i;
+          break;
+        }
+      }
+      if (dropIdx === -1) break;
+      result.splice(dropIdx, 1);
+    }
+
+    return result;
+  }
+
+  function resolveSiblingGroupMembers({ activeStudentId, currentResults, familyGroups, studentFamilyMap, cache, recentStudents }) {
+    const activeId = padStudentId10(activeStudentId);
+    if (!activeId) return { members: [], siblingIds: new Set(), isDuplicateSameStudent: false };
+
+    const normName = (s) => {
+      if (global.SAPClient && typeof global.SAPClient.normalizeStudentName === "function") {
+        return global.SAPClient.normalizeStudentName(s || "");
+      }
+      return String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
+    };
+    const fmtName = (s) => {
+      if (global.SAPClient && typeof global.SAPClient.formatStudentName === "function") {
+        return global.SAPClient.formatStudentName(s || "");
+      }
+      return String(s || "").trim();
+    };
+
+    const mappedGroupId = studentFamilyMap && studentFamilyMap[activeId];
+    const mappedGroup = mappedGroupId && familyGroups && Array.isArray(familyGroups[mappedGroupId])
+      ? familyGroups[mappedGroupId]
+      : null;
+
+    let baseGroup = null;
+    if (mappedGroup && mappedGroup.some((r) => padStudentId10(r.studentNumber || r.studentId) === activeId)) {
+      baseGroup = mappedGroup;
+    } else if (Array.isArray(currentResults) && currentResults.some((r) => padStudentId10(r.studentNumber || r.studentId) === activeId)) {
+      baseGroup = currentResults;
+    }
+
+    const memberMap = new Map();
+    const upsertMember = (raw) => {
+      if (!raw) return;
+      const sid = padStudentId10(raw.studentNumber || raw.studentId);
+      if (!sid) return;
+      const cRec = cache && cache[sid];
+      const prof = cRec && cRec.profile;
+      const fullName = fmtName((prof && prof.fullName) || raw.fullName || `${raw.firstName || ""} ${raw.lastName || ""}` || sid);
+      const firstName = fmtName((prof && prof.firstName) || raw.firstName || fullName.split(/\s+/)[0] || sid);
+      memberMap.set(sid, {
+        ...raw,
+        studentNumber: sid,
+        studentId: sid,
+        fullName,
+        firstName,
+        dob: (prof && prof.dob) || raw.dob || "",
+        teachingCentre: (prof && prof.teachingCentre) || raw.teachingCentre || "",
+        familyGroupId: raw.familyGroupId || mappedGroupId || "",
+      });
+    };
+
+    if (Array.isArray(baseGroup)) {
+      baseGroup.forEach(upsertMember);
+    }
+
+    const activeRec = cache && cache[activeId];
+    const activeProf = activeRec && activeRec.profile;
+    const activePhone = activeProf ? normalizeContactPhone(activeProf.phone) : "";
+    const activeEmail = activeProf ? normalizeContactEmail(activeProf.email) : "";
+
+    if (!memberMap.has(activeId) && (activeProf || (Array.isArray(recentStudents) && recentStudents.some((x) => padStudentId10(x.studentNumber) === activeId)))) {
+      const rsSelf = (recentStudents || []).find((x) => padStudentId10(x.studentNumber) === activeId);
+      upsertMember(rsSelf || { studentNumber: activeId, studentId: activeId });
+    }
+
+    if ((activePhone || activeEmail) && Array.isArray(recentStudents)) {
+      recentStudents.forEach((rs) => {
+        const rSid = padStudentId10(rs && (rs.studentNumber || rs.studentId));
+        if (!rSid || rSid === activeId || memberMap.has(rSid)) return;
+        const rProf = cache && cache[rSid] && cache[rSid].profile;
+        if (!rProf) return;
+        const rPhone = normalizeContactPhone(rProf.phone);
+        const rEmail = normalizeContactEmail(rProf.email);
+        if ((activePhone && rPhone && rPhone === activePhone) || (activeEmail && rEmail && rEmail === activeEmail)) {
+          upsertMember(rs);
+        }
+      });
+    }
+
+    const members = Array.from(memberMap.values());
+    if (members.length <= 1) {
+      return { members: [], siblingIds: new Set(), isDuplicateSameStudent: false };
+    }
+
+    const distinctNames = new Set(members.map((m) => normName(m.fullName)).filter(Boolean));
+    if (distinctNames.size <= 1) {
+      return { members: [], siblingIds: new Set(), isDuplicateSameStudent: true };
+    }
+
+    const activeEntry = memberMap.get(activeId);
+    const activeNorm = normName(activeEntry ? activeEntry.fullName : (activeProf && activeProf.fullName) || "");
+    const siblingIds = new Set();
+    members.forEach((m) => {
+      if (m.studentId !== activeId && (!activeNorm || normName(m.fullName) !== activeNorm)) {
+        siblingIds.add(m.studentId);
+      }
+    });
+
+    if (siblingIds.size === 0) {
+      return { members: [], siblingIds, isDuplicateSameStudent: true };
+    }
+
+    return { members, siblingIds, isDuplicateSameStudent: false };
+  }
+
   Object.assign(global.SAPClient, {
     TEACHING_CENTRES,
     ACADEMIC_LEVEL_KEYS,
@@ -2478,6 +2649,10 @@
     extractListViewClassIds,
     buildClassSlotKeys,
     computeSiblingScheduleMatches,
+    normalizeContactPhone,
+    normalizeContactEmail,
+    updateRecentStudentsList,
+    resolveSiblingGroupMembers,
     findRecentCancelledBookings,
     cancelledBookingToClassItem,
     getBookingRebookKey,
