@@ -5,7 +5,7 @@
   <title>SAP Copilot Auto-Sync</title>
   <style>
     body {
-      width: 280px;
+      width: 295px;
       margin: 0;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: #f8fafc;
@@ -29,23 +29,44 @@
       display: inline-flex;
       align-items: center;
       gap: 4px;
+      transition: all 0.25s ease;
     }
     .badge-green { background: #ecfdf5; color: #047857; }
     .badge-amber { background: #fffbeb; color: #b45309; }
     .badge-red { background: #fef2f2; color: #b91c1c; }
+
+    @keyframes pulseRed {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(185, 28, 28, 0.45); }
+      50% { box-shadow: 0 0 0 5px rgba(185, 28, 28, 0); }
+    }
+    .pulse-badge {
+      animation: pulseRed 1.5s infinite;
+    }
+
     .card {
       background: #fff;
       border: 1px solid #e2e8f0;
       border-radius: 8px;
       padding: 10px;
       margin-bottom: 10px;
+      transition: border-color 0.25s ease, background-color 0.25s ease, box-shadow 0.25s ease;
     }
+    .card-danger {
+      border-color: #fca5a5;
+      background: #fff5f5;
+      box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.12);
+    }
+    .card-safe {
+      border-color: #a7f3d0;
+      background: #ffffff;
+    }
+
     .btn {
       width: 100%;
       height: 32px;
       background: #0b4fd1;
       color: #fff;
-      border: 0;
+      border: 2px solid transparent;
       border-radius: 6px;
       font-weight: 600;
       font-size: 12px;
@@ -54,8 +75,56 @@
       align-items: center;
       justify-content: center;
       gap: 6px;
+      transition: transform 0.15s ease, opacity 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
     }
-    .btn:hover { background: #0a45b8; }
+    .btn:hover { filter: brightness(0.95); }
+    .btn:active { transform: scale(0.95); }
+
+    @keyframes popClick {
+      0% { transform: scale(0.93); }
+      55% { transform: scale(1.04); }
+      100% { transform: scale(1); }
+    }
+    .btn-pop {
+      animation: popClick 0.28s ease-out;
+    }
+
+    .btn-red { background: #dc2626; opacity: 0.72; }
+    .btn-green { background: #059669; opacity: 0.72; }
+    .btn-active-red {
+      background: #b91c1c;
+      opacity: 1;
+      border-color: #7f1d1d;
+      box-shadow: 0 2px 8px rgba(185, 28, 28, 0.35);
+    }
+    .btn-active-green {
+      background: #047857;
+      opacity: 1;
+      border-color: #064e3b;
+      box-shadow: 0 2px 8px rgba(4, 120, 87, 0.35);
+    }
+
+    .toast {
+      margin-top: 8px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      font-weight: 600;
+      text-align: center;
+      opacity: 0;
+      max-height: 0;
+      overflow: hidden;
+      transform: translateY(-4px);
+      transition: all 0.25s ease;
+    }
+    .toast.show {
+      opacity: 1;
+      max-height: 40px;
+      transform: translateY(0);
+    }
+    .toast-red { background: #fee2e2; color: #991b1b; border: 1px solid #fca5a5; }
+    .toast-green { background: #d1fae5; color: #065f46; border: 1px solid #6ee7b7; }
+
     .muted { color: #64748b; font-size: 11.5px; }
     .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
   </style>
@@ -78,48 +147,28 @@
     🔄 Sync Now
   </button>
 
+  <div id="modeCard" class="card card-safe" style="margin-top: 10px;">
+    <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px;">
+      <span style="font-size: 11.5px; color: #475569; font-weight: 500;">Cookie & DNR Mode:</span>
+      <span id="modeBadge" class="badge badge-green"><span class="dot"></span>Isolated (Safe)</span>
+    </div>
+    <div style="display: flex; gap: 6px;">
+      <button id="legacyOnBtn" class="btn btn-red" style="flex: 1; font-size: 11px;">
+        Enable Legacy (Bug)
+      </button>
+      <button id="legacyOffBtn" class="btn btn-green btn-active-green" style="flex: 1; font-size: 11px;">
+        ✓ Safe Mode Active
+      </button>
+    </div>
+    <div id="modeToast" class="toast"></div>
+  </div>
+
   <div style="margin-top: 10px; text-align: center;">
     <a href="http://localhost:8787" target="_blank" style="color: #0b4fd1; text-decoration: none; font-size: 11.5px; font-weight: 500;">
       Open Sales Assistant ↗
     </a>
   </div>
 
-  <script>
-    function updateUI() {
-      chrome.storage.local.get(["lastSync", "hasSession", "status"], (res) => {
-        const badge = document.getElementById("statusBadge");
-        const lastTxt = document.getElementById("lastSyncTxt");
-        const sessTxt = document.getElementById("sessionTxt");
-
-        if (res.lastSync) {
-          const dt = new Date(res.lastSync);
-          lastTxt.innerText = dt.toLocaleTimeString();
-          badge.className = "badge badge-green";
-          badge.innerHTML = '<span class="dot"></span>Active';
-        } else {
-          lastTxt.innerText = "Waiting for SAP...";
-          badge.className = "badge badge-amber";
-          badge.innerHTML = '<span class="dot"></span>Waiting';
-        }
-
-        if (res.hasSession) {
-          sessTxt.innerText = "SAP_SESSIONID: Detected & Fresh ✅";
-          sessTxt.style.color = "#047857";
-        } else {
-          sessTxt.innerText = "SAP_SESSIONID: Not found yet";
-          sessTxt.style.color = "#b45309";
-        }
-      });
-    }
-
-    document.getElementById("syncBtn").addEventListener("click", () => {
-      chrome.runtime.sendMessage({ action: "forceSync" }, () => {
-        updateUI();
-      });
-    });
-
-    updateUI();
-  </script>
+  <script src="popup.js"></script>
 </body>
 </html>
-

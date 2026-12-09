@@ -18,6 +18,8 @@ const DNR_RULE_MAX_SLOTS = 50;
 let lastSyncTime = null;
 let lastSyncedHash = "";
 let nextRuleSlot = 0;
+let legacyGlobalCookieMode = false;
+let lastInjectedCookie = "";
 
 // In-memory cookie cache for instant zero-overhead responses
 let cachedCookies = {
@@ -202,6 +204,28 @@ async function handleSapProxy(payload) {
       await refreshCachedCookies();
     }
     cookie = cachedCookies.cookie;
+  } else if (legacyGlobalCookieMode && cookie !== lastInjectedCookie) {
+    lastInjectedCookie = cookie;
+    const pairs = cookie.split(";");
+    const promises = [];
+    for (const pair of pairs) {
+      const idx = pair.indexOf("=");
+      if (idx > 0) {
+        const name = pair.slice(0, idx).trim();
+        const value = pair.slice(idx + 1).trim();
+        if (name && value) {
+          promises.push(
+            chrome.cookies.set({
+              url: "https://prd-sap.sms.britishcouncil.org",
+              name,
+              value,
+              path: "/"
+            }).catch(() => {})
+          );
+        }
+      }
+    }
+    Promise.all(promises).catch(() => {});
   }
 
   const reqHeaders = [
@@ -224,8 +248,30 @@ async function handleSapProxy(payload) {
     fetchHeaders["Content-Type"] = "application/x-www-form-urlencoded; charset=utf-8";
   }
 
-  const ruleId = DNR_RULE_BASE_ID + (nextRuleSlot++ % DNR_RULE_MAX_SLOTS);
-  await installScopedDnrRule(ruleId, reqHeaders);
+  const ruleId = legacyGlobalCookieMode
+    ? DNR_RULE_BASE_ID
+    : DNR_RULE_BASE_ID + (nextRuleSlot++ % DNR_RULE_MAX_SLOTS);
+
+  if (legacyGlobalCookieMode) {
+    try {
+      if (chrome.declarativeNetRequest && chrome.declarativeNetRequest.updateDynamicRules) {
+        await chrome.declarativeNetRequest.updateDynamicRules({
+          removeRuleIds: [ruleId],
+          addRules: [{
+            id: ruleId,
+            priority: 1,
+            action: { type: "modifyHeaders", requestHeaders: reqHeaders },
+            condition: {
+              urlFilter: "||prd-sap.sms.britishcouncil.org",
+              resourceTypes: ["xmlhttprequest", "other", "main_frame", "sub_frame"]
+            }
+          }]
+        });
+      }
+    } catch (e) {}
+  } else {
+    await installScopedDnrRule(ruleId, reqHeaders);
+  }
 
   try {
     const controller = new AbortController();
@@ -259,7 +305,9 @@ async function handleSapProxy(payload) {
       body: ""
     };
   } finally {
-    await removeScopedDnrRule(ruleId);
+    if (!legacyGlobalCookieMode) {
+      await removeScopedDnrRule(ruleId);
+    }
   }
 }
 
@@ -365,9 +413,29 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  if (msg.action === "SET_LEGACY_MODE") {
+    legacyGlobalCookieMode = !!msg.enabled;
+    lastInjectedCookie = "";
+    chrome.storage.local.set({ legacyGlobalCookieMode }, () => {
+      if (!legacyGlobalCookieMode) {
+        cleanupAllProxyDnrRules().then(() => {
+          sendResponse({ ok: true, legacyGlobalCookieMode });
+        });
+      } else {
+        sendResponse({ ok: true, legacyGlobalCookieMode });
+      }
+    });
+    return true;
+  }
+
   return false;
 });
 
 // Initial warm-up & stale rule cleanup
-cleanupAllProxyDnrRules();
+chrome.storage.local.get(["legacyGlobalCookieMode"], (res) => {
+  legacyGlobalCookieMode = !!(res && res.legacyGlobalCookieMode);
+  if (!legacyGlobalCookieMode) {
+    cleanupAllProxyDnrRules();
+  }
+});
 refreshCachedCookies();
