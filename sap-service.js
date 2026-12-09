@@ -324,17 +324,6 @@
     }).catch(() => null);
   }
 
-  function scheduleBackgroundReturnToSearch(mySeq) {
-    setTimeout(() => {
-      if (sapActivitySeq !== mySeq) return;
-      if (!session || session.screen !== "HISTORY" || isSessionStale()) return;
-      withSapLock(async () => {
-        if (sapActivitySeq !== mySeq || !session || session.screen !== "HISTORY" || isSessionStale()) return;
-        await ensureSearchScreen();
-      }).catch(() => {});
-    }, 120);
-  }
-
   /**
    * Navigates an existing SAP session from HISTORY or DETAIL back to the SEARCH screen (~200ms)
    * instead of creating a brand-new SAP session (~1.5s) and exhausting server context slots!
@@ -377,7 +366,7 @@
           session.cookie = SAP.mergeCookies(session.cookie, bsRes.setCookie);
           vdom.innerHTML = "";
           SAP.applySapDeltaUpdates(bsRes.body, vdom);
-          session.controls = SAP.discoverSearchControls(vdom, bsRes.body);
+          session.controls = SAP.discoverSearchControls(vdom, bsRes.body, session.controls);
           session.screen = "SEARCH";
           session.backFromHistoryBtn = null;
           session.backToSearchBtn = null;
@@ -1214,7 +1203,6 @@
       isFinished = true;
       await Promise.race([fpl9Promise, new Promise((resolve) => setTimeout(resolve, 300))]);
       if (sess) sess.lastActivityAt = Date.now();
-      scheduleBackgroundReturnToSearch(myActivitySeq);
       profile = buildProfile(det, notesData, recLevelData, accountBalance, bookings);
       return { profile, bookings, historyError, fetchedAt: new Date() };
     });

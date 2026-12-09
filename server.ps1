@@ -45,33 +45,52 @@ try {
     $listener.Prefixes.Add($prefix)
     try {
         $listener.Start()
-        # Zero-Admin LAN bridge: TcpListener on 0.0.0.0:$Port forwards to 127.0.0.1:$internalPort
-        $tcpForwarder = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, $Port)
-        $tcpForwarder.Start()
+        # Zero-Admin LAN bridge: Dual-stack TcpListener on port $Port forwards to 127.0.0.1:$internalPort
+        try {
+            $tcpForwarder = [System.Net.Sockets.TcpListener]::Create($Port)
+            $tcpForwarder.Start()
+        } catch {
+            $tcpForwarder = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Any, $Port)
+            $tcpForwarder.Start()
+        }
         $lanEnabled = $true
 
-        $pool = [runspacefactory]::CreateRunspacePool(1, 32)
-        $pool.Open()
+        $acceptPool = [runspacefactory]::CreateRunspacePool(1, 2)
+        $acceptPool.Open()
+        $workerPool = [runspacefactory]::CreateRunspacePool(4, 96)
+        $workerPool.Open()
         $acceptPs = [powershell]::Create()
-        $acceptPs.RunspacePool = $pool
+        $acceptPs.RunspacePool = $acceptPool
         [void]$acceptPs.AddScript({
-            param($tcpListener, $targetPort, $poolRef)
+            param($tcpListener, $targetPort, $wPool)
+            $workerJobs = New-Object System.Collections.Generic.List[object]
             while ($true) {
                 try {
                     $client = $tcpListener.AcceptTcpClient()
+                    for ($wi = $workerJobs.Count - 1; $wi -ge 0; $wi--) {
+                        if ($workerJobs[$wi].Handle.IsCompleted) {
+                            try { $workerJobs[$wi].Ps.EndInvoke($workerJobs[$wi].Handle) } catch {}
+                            try { $workerJobs[$wi].Ps.Dispose() } catch {}
+                            $workerJobs.RemoveAt($wi)
+                        }
+                    }
                     $worker = [powershell]::Create()
-                    $worker.RunspacePool = $poolRef
+                    $worker.RunspacePool = $wPool
                     [void]$worker.AddScript({
                         param($c, $tPort)
                         $up = $null
                         try {
                             $c.NoDelay = $true
+                            $c.ReceiveTimeout = 70000
+                            $c.SendTimeout = 70000
                             $cs = $c.GetStream()
                             $up = New-Object System.Net.Sockets.TcpClient("127.0.0.1", $tPort)
                             $up.NoDelay = $true
+                            $up.ReceiveTimeout = 70000
+                            $up.SendTimeout = 70000
                             $us = $up.GetStream()
 
-                            # Read initial HTTP request headers and rewrite Host header for HttpListener
+                            # Read initial HTTP request headers, rewrite Host & enforce upstream Connection: close so sockets never stall workers
                             $buf = New-Object byte[] 16384
                             $acc = New-Object System.Collections.Generic.List[byte]
                             $headerEnd = -1
@@ -88,6 +107,11 @@ try {
                                 if ($headerEnd -gt 0) {
                                     $hdrStr = [System.Text.Encoding]::ASCII.GetString($rawArr, 0, $headerEnd)
                                     $hdrStr = [regex]::Replace($hdrStr, "(?im)^Host:\s*[^\r\n]+", "Host: 127.0.0.1:$tPort")
+                                    if ($hdrStr -match "(?im)^Connection:\s*[^\r\n]+") {
+                                        $hdrStr = [regex]::Replace($hdrStr, "(?im)^Connection:\s*[^\r\n]+", "Connection: close")
+                                    } else {
+                                        $hdrStr = [regex]::Replace($hdrStr, "\r\n\r\n$", "`r`nConnection: close`r`n`r`n")
+                                    }
                                     $hdrBytes = [System.Text.Encoding]::ASCII.GetBytes($hdrStr)
                                     $us.Write($hdrBytes, 0, $hdrBytes.Length)
                                     if ($rawArr.Length -gt $headerEnd) {
@@ -101,19 +125,21 @@ try {
 
                             $t1 = $cs.CopyToAsync($us)
                             $t2 = $us.CopyToAsync($cs)
-                            [void][System.Threading.Tasks.Task]::WhenAny($t1, $t2).GetAwaiter().GetResult()
+                            [void]$t2.GetAwaiter().GetResult()
+                            try { $cs.Flush() } catch {}
                         } catch {
                         } finally {
                             try { if ($up) { $up.Close() } } catch {}
                             try { if ($c) { $c.Close() } } catch {}
                         }
                     }).AddArgument($client).AddArgument($targetPort)
-                    [void]$worker.BeginInvoke()
+                    $wh = $worker.BeginInvoke()
+                    $workerJobs.Add([pscustomobject]@{ Ps = $worker; Handle = $wh })
                 } catch {
                     break
                 }
             }
-        }).AddArgument($tcpForwarder).AddArgument($internalPort).AddArgument($pool)
+        }).AddArgument($tcpForwarder).AddArgument($internalPort).AddArgument($workerPool)
         [void]$acceptPs.BeginInvoke()
     } catch {
         Write-Host "Failed to start listener on port $Port : $_" -ForegroundColor Red
@@ -156,7 +182,7 @@ $sharedState = [hashtable]::Synchronized(@{
     staticCache      = [System.Collections.Concurrent.ConcurrentDictionary[string, object]]::new()
 })
 
-$httpPool = [runspacefactory]::CreateRunspacePool(2, 16)
+$httpPool = [runspacefactory]::CreateRunspacePool(4, 48)
 $httpPool.Open()
 
 $handleHttpRequest = {

@@ -227,7 +227,8 @@
       onStep && onStep(`Locating ${cleanId} in SAP for registration…`);
       const crit = [{ label: "Student ID", controlId: sess.controls.studentId, value: cleanId }];
       let r = await runSearch(sess, crit);
-      if (!r.ok || !r.body || r.body.includes("SAMLRequest") || r.sessionState === "RELEASED") {
+      if (!r.ok || r.status >= 500 || !r.body || r.body.includes("SAMLRequest") || r.sessionState === "RELEASED") {
+        clearSession();
         sess = await connect(onStep);
         const freshCrit = [{ label: "Student ID", controlId: sess.controls.studentId, value: cleanId }];
         r = await runSearch(sess, freshCrit);
