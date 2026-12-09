@@ -911,11 +911,26 @@
         };
       }
 
+      let currentBookings = [];
+      let profile = buildProfile(det, notesData, recLevelData, accountBalance, currentBookings);
+      let isFinished = false;
+
       // Start Account Balance (FPL9 WebGUI) fetch in parallel so it adds zero latency to student opening!
-      const fpl9Promise = fetchStudentAccountBalance(det.studentId || studentId, sess.cookie);
+      const fpl9Promise = fetchStudentAccountBalance(det.studentId || studentId, sess.cookie)
+        .then((fetchedBalance) => {
+          accountBalance = fetchedBalance ? { ...fetchedBalance, loading: false } : { ...accountBalance, loading: false };
+          profile = buildProfile(det, notesData, recLevelData, accountBalance, currentBookings);
+          onUpdate && onUpdate({ profile, bookings: currentBookings, isPartial: !isFinished });
+          return accountBalance;
+        })
+        .catch((e) => {
+          accountBalance = { ...accountBalance, loading: false };
+          console.warn("Could not parse account balance:", e);
+          return accountBalance;
+        });
 
       // Milestone 1: Emit initial profile immediately (< 1s) so the user sees student data right away!
-      onUpdate && onUpdate({ profile: buildProfile(det, notesData, recLevelData, accountBalance), bookings: [], isPartial: true });
+      onUpdate && onUpdate({ profile, bookings: currentBookings, isPartial: true });
 
       function findPanelAndStack(tabTitleRegex, rawXmlFallback) {
         // 1. Exact DOM lookup in vdom so we always pick the true parent PanelStack (ct="PST") even when multiple exist!
@@ -986,7 +1001,8 @@
               await readNoteBodies(sess, nRes.body, notesData);
             }
             // Milestone 2: Emit updated profile with Notes
-            onUpdate && onUpdate({ profile: buildProfile(det, notesData, recLevelData, accountBalance), bookings: [], isPartial: true });
+            profile = buildProfile(det, notesData, recLevelData, accountBalance, currentBookings);
+            onUpdate && onUpdate({ profile, bookings: currentBookings, isPartial: true });
           }
         }
       } catch (e) {
@@ -1024,7 +1040,8 @@
               SAP.applySapDeltaUpdates(rRes.body, vdom);
               recLevelData = SAP.parseRecommendedAcademicLevel(vdom, rRes.body);
               // Milestone 3: Emit updated profile with Recommended Academic Level
-              onUpdate && onUpdate({ profile: buildProfile(det, notesData, recLevelData, accountBalance), bookings: [], isPartial: true });
+              profile = buildProfile(det, notesData, recLevelData, accountBalance, currentBookings);
+              onUpdate && onUpdate({ profile, bookings: currentBookings, isPartial: true });
             }
           }
         } catch (e) {
@@ -1032,21 +1049,8 @@
         }
       }
 
-      // 3. Await parallel Account Balance (FPL9) check
-      try {
-        const fetchedBalance = await fpl9Promise;
-        if (fetchedBalance) {
-          accountBalance = { ...fetchedBalance, loading: false };
-        } else {
-          accountBalance = { ...accountBalance, loading: false };
-        }
-        onUpdate && onUpdate({ profile: buildProfile(det, notesData, recLevelData, accountBalance), bookings: [], isPartial: true });
-      } catch (e) {
-        accountBalance = { ...accountBalance, loading: false };
-        console.warn("Could not parse account balance:", e);
-      }
-
-      let profile = buildProfile(det, notesData, recLevelData, accountBalance);
+      // 3. Do NOT block Booking History on FPL9 WebGUI — fpl9Promise resolves concurrently via onUpdate!
+      profile = buildProfile(det, notesData, recLevelData, accountBalance, currentBookings);
       sess.screen = "DETAIL";
 
       onStep && onStep("Loading booking history…");
@@ -1104,17 +1108,18 @@
           SAP.applySapDeltaUpdates(h.body, vdom);
           const parsedHist = SAP.parseBookingHistoryScreen(vdom, h.body);
           bookings = parsedHist.bookings || [];
+          currentBookings = bookings;
           sess.backFromHistoryBtn = parsedHist.backFromHistoryBtn || SAP.DEFAULT_CONTROLS.backFromHistoryBtn;
           sess.screen = "HISTORY";
           profile = buildProfile(det, notesData, recLevelData, accountBalance, bookings);
 
-          // Milestone 4: Emit initial booking history batch immediately!
-          onUpdate && onUpdate({ profile, bookings, isPartial: true });
-
-          // Check if SAP table virtualized/paginated bookings (crc = total row count > bookings.length)
+          // Milestone 4: Check if SAP table virtualized/paginated bookings (crc = total row count > bookings.length)
           const crcMatch = h.body.match(/id="([A-Za-z0-9_]+)"[^>]+(?:ct="STCS"|ct="ST5")[^>]*\scrc="(\d+)"/i) || h.body.match(/id="([A-Za-z0-9_]+)"[^>]+crc="(\d+)"/i);
           const totalCrc = crcMatch ? parseInt(crcMatch[2], 10) : 0;
           const tableId = crcMatch ? crcMatch[1] : "WD0A75";
+
+          // Emit initial booking history batch immediately!
+          onUpdate && onUpdate({ profile, bookings, isPartial: totalCrc > bookings.length });
 
           if (totalCrc > bookings.length) {
             onStep && onStep(`Loading all ${totalCrc} course bookings from SAP…`);
@@ -1128,6 +1133,7 @@
               SAP.applySapDeltaUpdates(moreH.body, vdom);
               const parsedMore = SAP.parseBookingHistoryScreen(vdom, moreH.body, bookings);
               bookings = parsedMore.bookings || bookings;
+              currentBookings = bookings;
               profile = buildProfile(det, notesData, recLevelData, accountBalance, bookings);
               onUpdate && onUpdate({ profile, bookings, isPartial: false });
             }
@@ -1136,6 +1142,9 @@
       } catch (e) {
         historyError = e.message;
       }
+      isFinished = true;
+      await fpl9Promise;
+      profile = buildProfile(det, notesData, recLevelData, accountBalance, bookings);
       return { profile, bookings, historyError, fetchedAt: new Date() };
     });
   }

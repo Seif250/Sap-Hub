@@ -34,7 +34,7 @@
   }
   let lastGuardiansByStudent = {};
   const scheduleCache = new Map(); // cacheKey -> { data, ts }
-  const SCHEDULE_CACHE_TTL_MS = 180000; // 3 minutes
+  const SCHEDULE_CACHE_TTL_MS = 300000; // 5 minutes
 
   /**
    * Extracts total row count (crc / aria-rowcount / iContentRowCount) specifically for the
@@ -263,7 +263,7 @@
     });
   }
 
-  async function initRegistrationPopup({ studentId, centreKey, bookingAction = "reservation", isAdult = null, onStep }) {
+  async function initRegistrationPopup({ studentId, centreKey, bookingAction = "reservation", isAdult = null, prefetchGuardians = false, onStep }) {
     const cleanId = String(studentId || "").padStart(10, "0");
     if (regSession) {
       await releaseRegistrationSession();
@@ -294,12 +294,17 @@
     const contextUrl = `${SAP.SAP_ORIGIN}/sap/bc/webdynpro/sap/zher_wa_registration?sap-contextid=${ctxM[1]}`;
     const secureId = decodeURIComponent(secM[1]);
 
-    // Step 10: LoadingPlaceHolder_Load
+    // Step 10: LoadingPlaceHolder_Load with wider viewport height so SAP returns more V_LIST rows per frame
+    const phBody = SAP.buildLoadingPlaceholderBody(secureId)
+      .replace(FESR, FESR_REG)
+      .replace(/ClientHeight~003A\d+px/i, "ClientHeight~003A1800px")
+      .replace(/ScreenHeight~003A\d+px/i, "ScreenHeight~003A1800px")
+      .replace(/ThemedValueHelpHeight~003A\d+px/i, "ThemedValueHelpHeight~003A1400px");
     const phRes = await proxy({
       url: contextUrl,
       method: "POST",
       cookie,
-      body: SAP.buildLoadingPlaceholderBody(secureId).replace(FESR, FESR_REG),
+      body: phBody,
     });
     if (!phRes.ok || !phRes.body) throw new Error("Failed to initialize Registration screen.");
     cookie = SAP.mergeCookies(cookie, phRes.setCookie);
@@ -362,7 +367,7 @@
         cookie = SAP.mergeCookies(cookie, regTabRes.setCookie);
         ctl = mergeRegControls(ctl, SAP.parseRegistrationControls(regTabRes.body));
       }
-    } else if (isAdult === false && (!ctl.guardiansList || ctl.guardiansList.length === 0) && ctl.headerTabPanelId) {
+    } else if (prefetchGuardians && isAdult === false && (!ctl.guardiansList || ctl.guardiansList.length === 0) && ctl.headerTabPanelId) {
       // Only peek at "Header data" tab for Young Learners when guardians are not yet cached
       const pstId = ctl.panelStackId || "WDBD";
       const hdrPanelId = ctl.headerTabPanelId || "WDC0";
@@ -423,13 +428,19 @@
    * Fast in-place branch/action switch on an existing ZHER_WA_REGISTRATION session (~0.6s instead of ~5s).
    * Falls back to initRegistrationPopup if the session is released or stale.
    */
-  async function ensureRegistrationPopup({ studentId, centreKey = "05001351", bookingAction = "reservation", isAdult = null, onStep }) {
+  async function ensureRegistrationPopup({ studentId, centreKey = "05001351", bookingAction = "reservation", isAdult = null, prefetchGuardians = false, onStep }) {
     const cleanId = String(studentId || "").padStart(10, "0");
     let rs = regSession;
-    if (rs && rs.studentId === cleanId && rs.centreKey === centreKey && rs.popupOpen && rs.bookingAction === bookingAction) {
+    const needsGuardiansNow = Boolean(
+      prefetchGuardians &&
+      isAdult === false &&
+      (!rs || !rs.controls || !rs.controls.guardiansList || rs.controls.guardiansList.length === 0) &&
+      (!lastGuardiansByStudent[cleanId] || lastGuardiansByStudent[cleanId].length === 0)
+    );
+    if (!needsGuardiansNow && rs && rs.studentId === cleanId && rs.centreKey === centreKey && rs.popupOpen && rs.bookingAction === bookingAction) {
       return rs;
     }
-    if (rs && rs.studentId === cleanId && rs.contextUrl && rs.secureId) {
+    if (!needsGuardiansNow && rs && rs.studentId === cleanId && rs.contextUrl && rs.secureId) {
       try {
         onStep && onStep("Switching branch / mode in active SAP Registration session…");
         let ctl = rs.controls;
@@ -508,7 +519,7 @@
         // Fallback to full init if fast switch couldn't complete
       }
     }
-    return initRegistrationPopup({ studentId: cleanId, centreKey, bookingAction, isAdult, onStep });
+    return initRegistrationPopup({ studentId: cleanId, centreKey, bookingAction, isAdult, prefetchGuardians, onStep });
   }
 
   /**
@@ -525,6 +536,8 @@
     bookingAction = "reservation",
     isAdult = null,
     forceRefresh = false,
+    skipScrollReset = true,
+    onPartialClasses = null,
     onStep,
   }) {
     const cleanId = String(studentId || "").padStart(10, "0");
@@ -671,11 +684,19 @@
     const totalRowCount = parsedTotalCount !== null ? parsedTotalCount : 0;
     const maxTarget = totalRowCount > 0 ? totalRowCount : 150;
 
+    if (allClasses.length > 0 && onPartialClasses) {
+      onPartialClasses(allClasses.slice(), {
+        loaded: allClasses.length,
+        total: totalRowCount,
+        done: totalRowCount > 0 && allClasses.length >= totalRowCount,
+      });
+    }
+
     let didScroll = false;
     if (allClasses.length > 0 && (totalRowCount === 0 || allClasses.length < totalRowCount)) {
       const seenNames = new Set(allClasses.map((c) => `${c.className}|${c.startDate}`));
-      // Step size MUST strictly match the visible viewport (usually 5 rows) so no months/rows in between are skipped!
-      const windowStep = Math.max(Math.min(allClasses.length, 5), 5);
+      // Use full initial SAP viewport step size so we load remaining pages with fewer round-trips!
+      const windowStep = Math.max(parsedInitial.length, 5);
       for (let idx = windowStep; idx < maxTarget; idx += windowStep) {
         onStep && onStep(`Loading full yearly schedules from SAP (${allClasses.length} of ${totalRowCount || 'all'} classes)…`);
         const scrollQ =
@@ -696,6 +717,13 @@
               addedCount++;
             }
           });
+          if (addedCount > 0 && onPartialClasses) {
+            onPartialClasses(allClasses.slice(), {
+              loaded: allClasses.length,
+              total: totalRowCount,
+              done: totalRowCount > 0 && allClasses.length >= totalRowCount,
+            });
+          }
           if (addedCount === 0 || (totalRowCount > 0 && allClasses.length >= totalRowCount)) {
             break;
           }
@@ -703,7 +731,7 @@
           break;
         }
       }
-      if (didScroll) {
+      if (didScroll && !skipScrollReset) {
         // Scroll back to top (index 0) so row indices 1..5 match immediate selection, and refresh top row IDs & okPopupBtn
         const topQ =
           `SapTable_VerticalScroll~E002Id~E004${rs.controls.scheduleTableId || "WD0592"}~E005FirstVisibleItemIndex~E0040~E005Action~E004DIRECT~E005CellId~E004~E005AccessType~E004SCROLLBAR~E005SelectionFollowFocus~E004false~E005Shift~E004false~E005Ctrl~E004false~E005Alt~E004false~E003~E002ResponseData~E004delta~E005ClientAction~E004submit~E003~E002~E003` +
@@ -740,6 +768,9 @@
       classes: allClasses,
       messages,
     };
+    if (onPartialClasses) {
+      onPartialClasses(allClasses.slice(), { loaded: allClasses.length, total: allClasses.length, done: true });
+    }
     if (allClasses.length > 0) {
       scheduleCache.set(schedKey, { data: resultPayload, ts: Date.now() });
     }
@@ -749,7 +780,7 @@
   /**
    * Searches across ALL 6 British Council Egypt Teaching Centres for the student's recommended level!
    */
-  async function searchAllBranchesSchedules({ studentId, levelStr, isAdult = true, year = "2026", eventType = "", subLevelFilter = "", onBranchResult, onStep }) {
+  async function searchAllBranchesSchedules({ studentId, levelStr, isAdult = true, year = "2026", eventType = "", subLevelFilter = "", onBranchResult, onPartialBranchClasses, onStep }) {
     const resultsByBranch = {};
     for (const centre of SAP.TEACHING_CENTRES) {
       const resolved = SAP.resolveSapCourseForLevel(centre.code, levelStr, isAdult);
@@ -763,6 +794,10 @@
           eventType,
           subLevelFilter: subLevelFilter !== undefined && subLevelFilter !== "" ? subLevelFilter : resolved.subLevelFilter,
           isAdult,
+          skipScrollReset: true,
+          onPartialClasses: onPartialBranchClasses
+            ? (partialList, meta) => onPartialBranchClasses(centre.key, { centre, courseCode: resolved.courseCode, classes: partialList, meta, error: null })
+            : null,
           onStep,
         });
         resultsByBranch[centre.key] = {
@@ -971,6 +1006,7 @@
         centreKey: primaryCentreKey,
         bookingAction,
         isAdult,
+        prefetchGuardians: true,
         onStep,
       });
 
@@ -2633,6 +2669,7 @@
       (regSession && regSession.controls && regSession.controls.guardiansList) ||
       (studentId ? lastGuardiansByStudent[String(studentId).padStart(10, "0")] : Object.values(lastGuardiansByStudent)[0]) ||
       [],
+    getActiveRegStudentId: () => (regSession ? regSession.studentId : null),
     _resetRegSession: () => { regSession = null; scheduleCache.clear(); },
     clearScheduleCache: () => { scheduleCache.clear(); },
   });

@@ -813,6 +813,92 @@
     );
 
     // =========================================================================
+    // 5f. Cross-Child / Sibling Schedule Slot Matching (v10.0)
+    // =========================================================================
+    const child1ClsExactMatch = {
+      className: "AIS PriPlus3 UP Fri 9:30 AM - 11:30 AM T3",
+      session: "2026 YL Term 3",
+      academicLevel: "Primary Plus 3",
+      _centreKey: "05001677",
+      _centreName: "New Cairo",
+      _courseCode: "AIS-PP3",
+      remainingCapacityNum: 5,
+      maxCapacity: 16,
+    };
+    const child1ClsDifferentBranch = {
+      className: "OCT PriPlus3 UP Fri 9:30 AM - 11:30 AM T3",
+      session: "2026 YL Term 3",
+      academicLevel: "Primary Plus 3",
+      _centreKey: "05001355",
+      _centreName: "6th of October",
+      _courseCode: "OCT-PP3",
+      remainingCapacityNum: 8,
+      maxCapacity: 16,
+    };
+    const child2SiblingWorkspace = {
+      studentId: "0061267199",
+      fullName: "Omar Fahd",
+      firstName: "Omar",
+      level: "Secondary Plus A1",
+      classesList: [
+        {
+          className: "AIS SecPlus A1 Fri 09:30-11:30 T3",
+          session: "2026 YL Term 3",
+          academicLevel: "Secondary Plus A1",
+          _centreKey: "05001677",
+          _courseCode: "AIS-SA1",
+          remainingCapacityNum: 4,
+          maxCapacity: 16,
+        },
+      ],
+    };
+    const child3DayOnlyWorkspace = {
+      studentId: "0061267205",
+      fullName: "Salma Fahd",
+      firstName: "Salma",
+      level: "Primary Plus 1",
+      classesList: [
+        {
+          className: "AIS PriPlus1 UP Fri 12:00 PM - 2:00 PM T3",
+          session: "2026 YL Term 3",
+          academicLevel: "Primary Plus 1",
+          _centreKey: "05001677",
+          _courseCode: "AIS-PP1",
+          remainingCapacityNum: 7,
+          maxCapacity: 16,
+        },
+      ],
+    };
+    const slotKeyCheck = SAP && SAP.buildClassSlotKeys ? SAP.buildClassSlotKeys(child1ClsExactMatch) : {};
+    const sibMatchRes = SAP && SAP.computeSiblingScheduleMatches
+      ? SAP.computeSiblingScheduleMatches(
+          [child1ClsExactMatch, child1ClsDifferentBranch],
+          [child2SiblingWorkspace, child3DayOnlyWorkspace]
+        )
+      : null;
+    const exactHitsForC1 = sibMatchRes ? (sibMatchRes.exactMap.get(child1ClsExactMatch) || []) : [];
+    const dayHitsForC1 = sibMatchRes ? (sibMatchRes.dayMap.get(child1ClsExactMatch) || []) : [];
+    const hitsForOtherBranch = sibMatchRes
+      ? ((sibMatchRes.exactMap.get(child1ClsDifferentBranch) || []).length + (sibMatchRes.dayMap.get(child1ClsDifferentBranch) || []).length)
+      : -1;
+    assert(
+      "Sibling Slot Matching",
+      "Matches exact Branch+Term+Day+Time across different levels (Omar), flags Same Day diff time (Salma), ignores other branches",
+      Boolean(
+        slotKeyCheck.exactKey === "AIS|T3|fri|09:30-11:30" &&
+          sibMatchRes &&
+          sibMatchRes.totalOtherKidsWithSchedules === 2 &&
+          sibMatchRes.matchedExactRowCount === 1 &&
+          exactHitsForC1.length === 1 &&
+          exactHitsForC1[0].firstName === "Omar" &&
+          dayHitsForC1.length === 1 &&
+          dayHitsForC1[0].firstName === "Salma" &&
+          hitsForOtherBranch === 0
+      ),
+      `key=${slotKeyCheck.exactKey}, exact=${exactHitsForC1.map((x) => x.firstName).join(",")}, day=${dayHitsForC1.map((x) => x.firstName).join(",")}, otherBranch=${hitsForOtherBranch}`
+    );
+
+    // =========================================================================
     // 6. Optional Live SAP FPL9 Smoke Test (when options.live === true)
     // =========================================================================
     if (options.live && Svc && Svc.fetchStudentAccountBalance) {

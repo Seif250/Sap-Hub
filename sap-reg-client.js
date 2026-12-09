@@ -2335,6 +2335,129 @@
     return map;
   }
 
+  function buildClassSlotKeys(cls) {
+    if (!cls) return { branchCode: "", termKey: "", daysKey: "", timeKey: "", exactKey: "", dayKey: "" };
+    const classStr = String(cls.className || "");
+    const sessionStr = String(cls.session || "");
+    const courseStr = String(cls._courseCode || cls.courseCode || "");
+    const locStr = String(cls.location || cls._centreName || "");
+
+    // 1. Canonical Branch Code (AGU, CTS, OCT, HEL, AIS, ALX, KLS)
+    let branchCode = "";
+    const prefM = `${courseStr} ${classStr} ${locStr}`.toUpperCase().match(/\b(AGU|CTS|OCT|HEL|AIS|NCA|ALX|BSA|KLS)\b/);
+    if (prefM) {
+      branchCode = prefM[1] === "NCA" ? "AIS" : prefM[1] === "BSA" ? "ALX" : prefM[1];
+    } else if (cls._centreKey) {
+      const cObj = TEACHING_CENTRES.find((c) => c.key === cls._centreKey);
+      if (cObj) branchCode = cObj.code === "NCA" ? "AIS" : cObj.code === "BSA" ? "ALX" : cObj.code;
+    }
+
+    // 2. Canonical Term Key (T1..T11 or S1..S3)
+    let termKey = "";
+    if (cls.termText) {
+      termKey = String(cls.termText).trim().toUpperCase();
+    } else if (cls.termNum !== undefined && cls.termNum !== null && cls.termNum < 900) {
+      termKey = `T${cls.termNum}`;
+    } else {
+      const tm = `${classStr} ${sessionStr}`.match(/\b(?:Term\s*|T)(\d{1,2})\b/i);
+      const sm = `${classStr} ${sessionStr}`.match(/\b(?:SC|S|Summer\s*(?:Camp\s*)?)(\d{1,2})\b/i);
+      if (tm) termKey = `T${parseInt(tm[1], 10)}`;
+      else if (sm) termKey = `S${parseInt(sm[1], 10)}`;
+    }
+
+    // 3. Canonical Days & Time (24h compact "HH:MM-HH:MM")
+    const sched = (cls.daysText && cls.timeRange24h) ? cls : parseClassScheduleInfo(classStr, sessionStr);
+    const daysArr = String(sched.daysText || "")
+      .split(/[\/\s,]+/)
+      .map((d) => d.trim().slice(0, 3).toLowerCase())
+      .filter(Boolean);
+    const daysKey = Array.from(new Set(daysArr)).sort().join("/");
+    const timeKey = String(sched.timeRange24h || "").replace(/\s+/g, "");
+
+    const exactKey = (branchCode && termKey && daysKey && timeKey)
+      ? `${branchCode}|${termKey}|${daysKey}|${timeKey}`
+      : "";
+    const dayKey = (branchCode && termKey && daysKey)
+      ? `${branchCode}|${termKey}|${daysKey}`
+      : "";
+
+    return { branchCode, termKey, daysKey, timeKey, exactKey, dayKey };
+  }
+
+  function computeSiblingScheduleMatches(currentClasses, otherChildrenWorkspaces) {
+    const exactMap = new Map();
+    const dayMap = new Map();
+    const others = Array.isArray(otherChildrenWorkspaces)
+      ? otherChildrenWorkspaces.filter((w) => w && Array.isArray(w.classesList) && w.classesList.length > 0)
+      : [];
+    if (!Array.isArray(currentClasses) || currentClasses.length === 0 || others.length === 0) {
+      return { exactMap, dayMap, matchedExactRowCount: 0, totalOtherKidsWithSchedules: others.length };
+    }
+
+    const exactIndex = new Map();
+    const dayIndex = new Map();
+    others.forEach((sib, sibIdx) => {
+      const sid = String(sib.studentId || "");
+      const fullName = String(sib.fullName || sid || "Sibling").trim();
+      const firstName = String(sib.firstName || fullName.split(/\s+/)[0] || "Sibling").trim();
+      const sibLevel = String(sib.level || "").trim();
+      const seenExactForSib = new Set();
+      const seenDayForSib = new Set();
+
+      sib.classesList.forEach((sc) => {
+        const keys = buildClassSlotKeys(sc);
+        const matchObj = {
+          studentId: sid,
+          firstName,
+          fullName,
+          level: sibLevel || sc.academicLevel || "",
+          className: sc.displayClassName || sc.className || "",
+          rawClassName: sc.className || "",
+          timeRange12h: sc.timeRange12h || "",
+          remainingCapacityNum: sc.remainingCapacityNum,
+          maxCapacity: sc.maxCapacity || 0,
+          termKey: keys.termKey,
+          branchCode: keys.branchCode,
+          colorIdx: sibIdx,
+        };
+        if (keys.exactKey && !seenExactForSib.has(keys.exactKey)) {
+          seenExactForSib.add(keys.exactKey);
+          if (!exactIndex.has(keys.exactKey)) exactIndex.set(keys.exactKey, []);
+          exactIndex.get(keys.exactKey).push(matchObj);
+        }
+        if (keys.dayKey && !seenDayForSib.has(keys.dayKey)) {
+          seenDayForSib.add(keys.dayKey);
+          if (!dayIndex.has(keys.dayKey)) dayIndex.set(keys.dayKey, []);
+          dayIndex.get(keys.dayKey).push(matchObj);
+        }
+      });
+    });
+
+    let matchedExactRowCount = 0;
+    currentClasses.forEach((cls) => {
+      const keys = buildClassSlotKeys(cls);
+      const exactHits = keys.exactKey ? (exactIndex.get(keys.exactKey) || []) : [];
+      if (exactHits.length > 0) {
+        exactMap.set(cls, exactHits);
+        matchedExactRowCount++;
+      }
+      if (keys.dayKey && dayIndex.has(keys.dayKey)) {
+        const exactIds = new Set(exactHits.map((m) => m.studentId));
+        const dayOnlyHits = dayIndex.get(keys.dayKey).filter((m) => !exactIds.has(m.studentId));
+        if (dayOnlyHits.length > 0) {
+          dayMap.set(cls, dayOnlyHits);
+        }
+      }
+    });
+
+    return {
+      exactMap,
+      dayMap,
+      matchedExactRowCount,
+      totalOtherKidsWithSchedules: others.length,
+    };
+  }
+
   Object.assign(global.SAPClient, {
     TEACHING_CENTRES,
     ACADEMIC_LEVEL_KEYS,
@@ -2353,6 +2476,8 @@
     parseExistingRegistrationsList,
     parseRegistrationDetailsPanel,
     extractListViewClassIds,
+    buildClassSlotKeys,
+    computeSiblingScheduleMatches,
     findRecentCancelledBookings,
     cancelledBookingToClassItem,
     getBookingRebookKey,

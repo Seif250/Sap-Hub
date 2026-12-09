@@ -115,10 +115,24 @@
 
   const cleanName = (s) => String(s || "").trim();
 
-  function BookingModal({ current, model, pricing, initialClasses = null, onClose, onBookingCompleted }) {
+  function BookingModal({
+    current,
+    model,
+    pricing,
+    initialClasses = null,
+    savedWorkspace = null,
+    otherChildrenWorkspaces = [],
+    familyChildren = [],
+    onSwitchStudent = null,
+    onWorkspaceChange = null,
+    onClose,
+    onBookingCompleted,
+  }) {
     const profile = current ? current.profile : null;
     const studentId = profile ? String(profile.studentId || "").padStart(10, "0") : "";
     const centres = SAPC.TEACHING_CENTRES || [];
+    const sw = savedWorkspace || {};
+    const restoredInitRef = useRef(Boolean(sw && sw.initialized));
 
     const recentCancelledInfo = React.useMemo(() => {
       return current && current.bookings && SAPC.findRecentCancelledBookings
@@ -140,19 +154,20 @@
       return found ? found.key : "05001351";
     };
 
-    const [mode, setMode] = useState("single"); // 'single' | 'all'
-    const [selectedCentreKey, setSelectedCentreKey] = useState(detectDefaultCentreKey);
-    const [bookingAction, setBookingAction] = useState("reservation"); // 'reservation' | 'waitlist'
-    const [year, setYear] = useState(String(new Date().getFullYear()));
-    const [courseSuffix, setCourseSuffix] = useState("AD Beg");
-    const [subLevelFilter, setSubLevelFilter] = useState("");
-    const [eventTypeFilter, setEventTypeFilter] = useState("");
-    const [eyGroupFilter, setEyGroupFilter] = useState("");
-    const [eyLessonsFilter, setEyLessonsFilter] = useState("");
-    const [quickFilter, setQuickFilter] = useState("");
-    const [onlyAvailable, setOnlyAvailable] = useState(false);
-    const [sortConfig, setSortConfig] = useState({ key: "startDate", dir: 1 }); // dir: 1 = asc, -1 = desc
-    const [selectedTerms, setSelectedTerms] = useState([]); // array of integers e.g. [2, 3]; empty = all
+    const [mode, setMode] = useState(() => sw.mode || "single"); // 'single' | 'all'
+    const [selectedCentreKey, setSelectedCentreKey] = useState(() => sw.selectedCentreKey || detectDefaultCentreKey());
+    const [bookingAction, setBookingAction] = useState(() => sw.bookingAction || "reservation"); // 'reservation' | 'waitlist'
+    const [year, setYear] = useState(() => sw.year || String(new Date().getFullYear()));
+    const [courseSuffix, setCourseSuffix] = useState(() => sw.courseSuffix || "AD Beg");
+    const [subLevelFilter, setSubLevelFilter] = useState(() => sw.subLevelFilter || "");
+    const [eventTypeFilter, setEventTypeFilter] = useState(() => sw.eventTypeFilter || "");
+    const [eyGroupFilter, setEyGroupFilter] = useState(() => sw.eyGroupFilter || "");
+    const [eyLessonsFilter, setEyLessonsFilter] = useState(() => sw.eyLessonsFilter || "");
+    const [quickFilter, setQuickFilter] = useState(() => sw.quickFilter || "");
+    const [onlyAvailable, setOnlyAvailable] = useState(() => Boolean(sw.onlyAvailable));
+    const [onlySiblingMatches, setOnlySiblingMatches] = useState(() => Boolean(sw.onlySiblingMatches));
+    const [sortConfig, setSortConfig] = useState(() => sw.sortConfig || { key: "startDate", dir: 1 }); // dir: 1 = asc, -1 = desc
+    const [selectedTerms, setSelectedTerms] = useState(() => (Array.isArray(sw.selectedTerms) ? sw.selectedTerms : [])); // array of integers e.g. [2, 3]; empty = all
     const [use12Hour, setUse12Hour] = useState(() => {
       try {
         return localStorage.getItem("sap_hub_time_format") !== "24h";
@@ -190,15 +205,16 @@
 
     const [loading, setLoading] = useState(false);
     const [stepMsg, setStepMsg] = useState("");
+    const [streamProgress, setStreamProgress] = useState(null);
     const [errorMsg, setErrorMsg] = useState("");
-    const [classesList, setClassesList] = useState([]);
-    const [searched, setSearched] = useState(false);
-    const [isFromCache, setIsFromCache] = useState(false);
-    const [branchResultsMap, setBranchResultsMap] = useState({});
+    const [classesList, setClassesList] = useState(() => (Array.isArray(sw.classesList) ? sw.classesList : []));
+    const [searched, setSearched] = useState(() => Boolean(sw.searched));
+    const [isFromCache, setIsFromCache] = useState(() => Boolean(sw.isFromCache));
+    const [branchResultsMap, setBranchResultsMap] = useState(() => sw.branchResultsMap || {});
     const [bookingBusyId, setBookingBusyId] = useState(null);
     const [bookingResult, setBookingResult] = useState(null);
     const [confirmClasses, setConfirmClasses] = useState(null); // array of classes to confirm & book
-    const [cartClasses, setCartClasses] = useState([]); // multi-term cart selection
+    const [cartClasses, setCartClasses] = useState(() => (Array.isArray(sw.cartClasses) ? sw.cartClasses : [])); // multi-term cart selection
     const [guardianKey, setGuardianKey] = useState("");
     const [collectorStartDate, setCollectorStartDate] = useState("");
     const [collectorEndDate, setCollectorEndDate] = useState("");
@@ -244,7 +260,7 @@
       } catch (_) {}
       return computeDefaultRect();
     });
-    const [winMode, setWinMode] = useState("normal"); // 'normal' | 'maximized' | 'minimized'
+    const [winMode, setWinMode] = useState(() => sw.winMode || "normal"); // 'normal' | 'maximized' | 'minimized'
     const [sidebarOpen, setSidebarOpen] = useState(true);
     const [isInteracting, setIsInteracting] = useState(false);
     const prevNormalRectRef = useRef(null);
@@ -518,9 +534,14 @@
       }
     }
 
-    // Auto-fill course + sub-level from the student's recommended level
+    // Auto-fill course + sub-level from the student's recommended level (preserve restored workspace!)
     useEffect(() => {
       if (!profile || !model) return;
+      if (restoredInitRef.current) {
+        restoredInitRef.current = false;
+        return;
+      }
+      if (searched && classesList.length > 0) return;
       const defaultKey = detectDefaultCentreKey();
       setSelectedCentreKey(defaultKey);
       const cObj = centres.find((c) => c.key === defaultKey) || centres[0];
@@ -555,6 +576,42 @@
       setBookingResult(null);
       setGuardianKey("");
     }, [studentId, model && model.level, model && model.recommendedBookingLevel]);
+
+    const onWorkspaceChangeRef = useRef(onWorkspaceChange);
+    onWorkspaceChangeRef.current = onWorkspaceChange;
+    useEffect(() => {
+      if (!studentId || !onWorkspaceChangeRef.current) return;
+      onWorkspaceChangeRef.current({
+        initialized: true,
+        winMode,
+        mode,
+        selectedCentreKey,
+        bookingAction,
+        year,
+        courseSuffix,
+        subLevelFilter,
+        eventTypeFilter,
+        eyGroupFilter,
+        eyLessonsFilter,
+        quickFilter,
+        onlyAvailable,
+        onlySiblingMatches,
+        sortConfig,
+        selectedTerms,
+        classesList,
+        branchResultsMap,
+        searched,
+        isFromCache,
+        cartClasses,
+        studentName: profile ? SAPC.formatStudentName(profile.fullName) : "",
+        level: (model && (model.recommendedBookingLevel || model.level)) || "",
+      });
+    }, [
+      studentId, winMode, mode, selectedCentreKey, bookingAction, year, courseSuffix,
+      subLevelFilter, eventTypeFilter, eyGroupFilter, eyLessonsFilter, quickFilter,
+      onlyAvailable, onlySiblingMatches, sortConfig, selectedTerms, classesList,
+      branchResultsMap, searched, isFromCache, cartClasses
+    ]);
 
     // Stage & open confirmation automatically if initialClasses (e.g. Re-book Cancelled) are passed
     useEffect(() => {
@@ -594,6 +651,7 @@
       setClassesList([]);
       setSelectedTerms([]);
       setLoading(true);
+      setStreamProgress(null);
       setIsFromCache(false);
       setErrorMsg("");
       setBookingResult(null);
@@ -607,7 +665,13 @@
           eventType: "", // BCE packages filtered client-side by class name
           subLevelFilter,
           bookingAction,
+          isAdult: model ? model.isAdult : null,
           forceRefresh,
+          onPartialClasses: (partialList, meta) => {
+            const taggedPartial = (partialList || []).map((c) => ({ ...c, _centreKey: cObj.key, _centreName: cleanName(cObj.shortName), _courseCode: targetCourseCode }));
+            setClassesList(taggedPartial);
+            setStreamProgress(meta || null);
+          },
           onStep: (msg) => setStepMsg(msg),
         });
         const list = (res.classes || []).map((c) => ({ ...c, _centreKey: cObj.key, _centreName: cleanName(cObj.shortName), _courseCode: targetCourseCode }));
@@ -619,6 +683,7 @@
       } finally {
         setLoading(false);
         setStepMsg("");
+        setStreamProgress(null);
       }
     }
 
@@ -626,6 +691,7 @@
       if (!studentId || loading) return;
       setMode("all");
       setLoading(true);
+      setStreamProgress(null);
       setErrorMsg("");
       setBookingResult(null);
       setBranchResultsMap({});
@@ -643,6 +709,12 @@
           eventType: "", // BCE packages filtered client-side by class name
           subLevelFilter,
           onStep: (msg) => setStepMsg(msg),
+          onPartialBranchClasses: (centreKey, bRes) => {
+            if (!bRes || !bRes.centre) return;
+            setBranchResultsMap((prev) => ({ ...prev, [centreKey]: bRes }));
+            setClassesList((prev) => [...prev.filter((x) => x._centreKey !== centreKey), ...tag(bRes)]);
+            setStreamProgress(bRes.meta || null);
+          },
           onBranchResult: (centreKey, bRes) => {
             if (!bRes || !bRes.centre) return;
             setBranchResultsMap((prev) => ({ ...prev, [centreKey]: bRes }));
@@ -659,6 +731,7 @@
       } finally {
         setLoading(false);
         setStepMsg("");
+        setStreamProgress(null);
       }
     }
 
@@ -839,21 +912,33 @@
     });
 
     // Filter classes matching the package if BCE or Early Years for term counting
-    const classesForTerms = courseSuffix === "BCE" && eventTypeFilter
-      ? classesList.filter((c) => matchBcePackage(c, eventTypeFilter))
-      : isEyCourse
-        ? eyBaseClasses.filter((c) => !eyLessonsFilter || !anyHasEyLessonTag || matchEyLessonFilter(c, eyLessonsFilter))
-        : classesList;
+    const classesForTerms = React.useMemo(() => (
+      courseSuffix === "BCE" && eventTypeFilter
+        ? classesList.filter((c) => matchBcePackage(c, eventTypeFilter))
+        : isEyCourse
+          ? eyBaseClasses.filter((c) => !eyLessonsFilter || !anyHasEyLessonTag || matchEyLessonFilter(c, eyLessonsFilter))
+          : classesList
+    ), [classesList, courseSuffix, eventTypeFilter, isEyCourse, eyBaseClasses, eyLessonsFilter, anyHasEyLessonTag]);
 
-    const termCounts = {};
-    classesForTerms.forEach((c) => {
-      const t = getTermNum(c);
-      if (t && t <= termListMax) {
-        termCounts[t] = (termCounts[t] || 0) + 1;
+    const termCounts = React.useMemo(() => {
+      const counts = {};
+      classesForTerms.forEach((c) => {
+        const t = getTermNum(c);
+        if (t && t <= termListMax) {
+          counts[t] = (counts[t] || 0) + 1;
+        }
+      });
+      return counts;
+    }, [classesForTerms, termListMax]);
+
+    const siblingMatchData = React.useMemo(() => {
+      if (!SAPC.computeSiblingScheduleMatches) {
+        return { exactMap: new Map(), dayMap: new Map(), matchedExactRowCount: 0, totalOtherKidsWithSchedules: 0 };
       }
-    });
+      return SAPC.computeSiblingScheduleMatches(classesList, otherChildrenWorkspaces);
+    }, [classesList, otherChildrenWorkspaces]);
 
-    const filtered = classesList
+    const filtered = React.useMemo(() => classesList
       .filter((c) => {
         if (courseSuffix === "BCE" && eventTypeFilter && !matchBcePackage(c, eventTypeFilter)) {
           return false;
@@ -871,6 +956,13 @@
           if (!selectedTerms.includes(tn)) return false;
         }
         if (onlyAvailable && c.remainingCapacityNum !== null && c.remainingCapacityNum !== undefined && c.remainingCapacityNum <= 0) return false;
+        if (onlySiblingMatches && siblingMatchData.totalOtherKidsWithSchedules > 0) {
+          const hasExact = siblingMatchData.exactMap.has(c);
+          const hasDay = siblingMatchData.dayMap.has(c);
+          if (siblingMatchData.matchedExactRowCount > 0 ? !hasExact : (!hasExact && !hasDay)) {
+            return false;
+          }
+        }
         if (!quickFilter.trim()) return true;
         const q = quickFilter.toLowerCase();
         const disp = c.displayClassName || fmt12(c.className);
@@ -878,6 +970,18 @@
       })
       .slice()
       .sort((a, b) => {
+        if (sortConfig.key === "siblingMatch") {
+          const exA = (siblingMatchData.exactMap.get(a) || []).length;
+          const exB = (siblingMatchData.exactMap.get(b) || []).length;
+          if (exA !== exB) return exB - exA;
+          const dyA = (siblingMatchData.dayMap.get(a) || []).length;
+          const dyB = (siblingMatchData.dayMap.get(b) || []).length;
+          if (dyA !== dyB) return dyB - dyA;
+          const da = a.startDateNum || dateNum(a.startDate);
+          const db = b.startDateNum || dateNum(b.startDate);
+          if (da !== db) return da - db;
+          return (a.startMinutes !== undefined ? a.startMinutes : 9999) - (b.startMinutes !== undefined ? b.startMinutes : 9999);
+        }
         if (sortConfig.key === "default") return 0;
         const dir = sortConfig.dir || 1;
         if (sortConfig.key === "term") {
@@ -927,7 +1031,11 @@
           return String(fmtClass(a)).localeCompare(String(fmtClass(b))) * dir;
         }
         return 0;
-      });
+      }), [
+      classesList, courseSuffix, eventTypeFilter, isEyCourse, eyGroupFilter, anyHasEyGroupTag,
+      eyLessonsFilter, anyHasEyLessonTag, selectedTerms, onlyAvailable, onlySiblingMatches,
+      siblingMatchData, quickFilter, sortConfig, use12Hour
+    ]);
 
     const sortHeader = (key, title, alignRight = false) => {
       const active = sortConfig.key === key;
@@ -1032,10 +1140,38 @@
                 `}
               </div>
               ${winMode !== "minimized" && html`
-                <div className="text-[11.5px] text-blue-100 truncate mt-0.5">
-                  ${profile ? `${SAPC.formatStudentName(profile.fullName)} · ID ${studentId}` : "No student selected"}
-                  ${model && model.level ? ` · Recommended level: ${model.level}` : ""}
-                  ${model && model.centre ? ` · Centre: ${model.centre}` : ""}
+                <div className="text-[11.5px] text-blue-100 truncate mt-0.5 flex items-center gap-2 flex-wrap">
+                  <span>
+                    ${profile ? `${SAPC.formatStudentName(profile.fullName)} · ID ${studentId}` : "No student selected"}
+                    ${model && model.level ? ` · Recommended level: ${model.level}` : ""}
+                    ${model && model.centre ? ` · Centre: ${model.centre}` : ""}
+                  </span>
+                  ${familyChildren && familyChildren.length > 1 && onSwitchStudent && html`
+                    <span className="inline-flex items-center gap-1 flex-wrap" onMouseDown=${(e) => e.stopPropagation()}>
+                      <span className="text-[10px] text-blue-200/80 uppercase tracking-wider font-semibold ml-1">Family:</span>
+                      ${familyChildren.map((fc) => {
+                        const isCur = fc.studentId === studentId;
+                        return html`<button
+                          key=${fc.studentId}
+                          type="button"
+                          onClick=${() => { if (!isCur) onSwitchStudent(fc, { openModal: true }); }}
+                          className=${`px-2 py-0.5 rounded-full text-[10.5px] font-semibold transition-all inline-flex items-center gap-1 cursor-pointer ${
+                            isCur
+                              ? "bg-white text-[#092b57] shadow-xs font-bold"
+                              : "bg-white/10 hover:bg-white/25 text-blue-50 border border-white/20"
+                          }`}
+                          title=${`${fc.fullName}${fc.level ? ` · ${fc.level}` : ""}${fc.loadedCount > 0 ? ` (${fc.loadedCount} loaded classes)` : " — Click to switch & browse schedules"}`}
+                        >
+                          <span>${fc.firstName}</span>
+                          ${fc.loadedCount > 0 && html`
+                            <span className=${`px-1 rounded-full text-[9.5px] font-mono ${isCur ? "bg-blue-100 text-blue-800" : "bg-emerald-400/25 text-emerald-100"}`}>
+                              ${fc.loadedCount}
+                            </span>
+                          `}
+                        </button>`;
+                      })}
+                    </span>
+                  `}
                 </div>
               `}
             </div>
@@ -1260,6 +1396,9 @@
                     <option value="endDate:1">End Date: Earliest (↑)</option>
                     <option value="endDate:-1">End Date: Latest (↓)</option>
                     <option value="seats:-1">Available Seats (↓)</option>
+                    ${siblingMatchData.totalOtherKidsWithSchedules > 0 && html`
+                      <option value="siblingMatch:-1">Sibling Matches First (★)</option>
+                    `}
                     <option value="branch:1">Branch: A → Z (↑)</option>
                     <option value="default:1">SAP Default Order</option>
                   </select>
@@ -1284,6 +1423,23 @@
                   <input type="checkbox" className="accent-[#0b4fd1]" checked=${onlyAvailable} onChange=${(e) => setOnlyAvailable(e.target.checked)} />
                   Available only
                 </label>
+                ${siblingMatchData.totalOtherKidsWithSchedules > 0 && html`
+                  <button
+                    type="button"
+                    onClick=${() => setOnlySiblingMatches((v) => !v)}
+                    className=${`px-2 py-0.5 rounded-full text-[11px] font-bold border transition-all inline-flex items-center gap-1 cursor-pointer ${
+                      onlySiblingMatches
+                        ? "bg-purple-600 text-white border-purple-600 shadow-xs"
+                        : "bg-purple-50 text-purple-800 border-purple-200 hover:bg-purple-100"
+                    }`}
+                    title=${`Highlight & filter schedules matching ${siblingMatchData.totalOtherKidsWithSchedules} other sibling${siblingMatchData.totalOtherKidsWithSchedules === 1 ? "" : "s"} (Same Branch + Term + Day & Time)`}
+                  >
+                    <span>★ Sibling Matches</span>
+                    <span className=${`font-mono text-[10px] px-1 rounded-full ${onlySiblingMatches ? "bg-white/25 text-white" : "bg-purple-200/70 text-purple-900"}`}>
+                      ${siblingMatchData.matchedExactRowCount}
+                    </span>
+                  </button>
+                `}
                 <span className="text-[11px] muted whitespace-nowrap ml-auto flex items-center gap-1.5">
                   ${isFromCache && html`<span className="pill pill-green !text-[9.5px] !py-0 !px-1.5" title="Served instantly from 3-minute schedule cache">⚡ Cached</span>`}
                   <span><b>${filtered.length}</b> ${filtered.length === 1 ? "class" : "classes"}${classesList.length !== filtered.length ? ` (of ${classesList.length})` : ""}</span>
@@ -1415,9 +1571,16 @@
               `}
 
               ${(loading || stepMsg) && html`
-                <div className="px-4 py-2 bg-blue-50 border-b border-blue-200 text-blue-900 text-[12px] flex items-center gap-2">
-                  <${Icon} name="refresh" size=${14} className="animate-spin" />
-                  <span className="truncate">${stepMsg || "Connecting to SAP…"}</span>
+                <div className="px-4 py-1.5 bg-blue-50 border-b border-blue-200 text-blue-900 text-[12px] flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-2 min-w-0">
+                    <${Icon} name="refresh" size=${14} className="animate-spin shrink-0" />
+                    <span className="truncate">${stepMsg || "Connecting to SAP…"}</span>
+                  </span>
+                  ${streamProgress && streamProgress.loaded > 0 && html`
+                    <span className="pill pill-blue !text-[10px] font-mono font-bold shrink-0">
+                      Live: ${streamProgress.loaded}${streamProgress.total > 0 ? ` / ${streamProgress.total}` : ""} loaded
+                    </span>
+                  `}
                 </div>`}
 
               ${model && model.hasPrebookedPT && html`
@@ -1529,11 +1692,51 @@
                         const sameTermTaken = isSameTermInCart(cls);
                         const displayClsName = fmtClass(cls);
                         const termBadge = getTermText(cls);
-                        return html`<tr key=${itemKey + "_" + i} style=${inCart ? { background: "rgba(16, 185, 129, 0.07)" } : full ? { background: "#fafafa" } : null}>
+                        const exactMatches = siblingMatchData.exactMap.get(cls) || [];
+                        const dayMatches = exactMatches.length === 0 ? (siblingMatchData.dayMap.get(cls) || []) : [];
+                        const isAllKidsMatch = exactMatches.length >= siblingMatchData.totalOtherKidsWithSchedules && siblingMatchData.totalOtherKidsWithSchedules >= 2;
+                        const matchTip = exactMatches.length > 0
+                          ? exactMatches.map((m) => `★ ${m.fullName}${m.level ? ` (${m.level})` : ""}: ${m.className}${m.remainingCapacityNum !== null && m.remainingCapacityNum !== undefined ? ` — ${m.remainingCapacityNum} seats` : ""}`).join("\n")
+                          : dayMatches.length > 0
+                            ? dayMatches.map((m) => `Same Day — ${m.fullName}${m.level ? ` (${m.level})` : ""}: ${m.timeRange12h || m.className}`).join("\n")
+                            : "";
+                        return html`<tr key=${itemKey + "_" + i} style=${inCart
+                          ? { background: "rgba(16, 185, 129, 0.07)" }
+                          : exactMatches.length > 0
+                            ? { background: "rgba(124, 58, 237, 0.055)", borderLeft: "3.5px solid #7c3aed" }
+                            : dayMatches.length > 0
+                              ? { borderLeft: "3px solid #38bdf8" }
+                              : full
+                                ? { background: "#fafafa" }
+                                : null}>
                           <td className="whitespace-nowrap"><span className="pill pill-blue !text-[10px] !py-0 !px-1.5 font-medium">${cls._centreName || cls.location || "—"}</span></td>
                           <td>
                             <div className="font-semibold select-text text-[11.5px] text-slate-800 leading-tight" title=${cls.className}>${displayClsName}</div>
-                            ${cls.location && html`<div className="text-[10px] text-slate-400 font-mono mt-0.5">${cls.location}</div>`}
+                            <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                              ${cls.location && html`<span className="text-[10px] text-slate-400 font-mono">${cls.location}</span>`}
+                              ${exactMatches.length > 0 && html`
+                                <span
+                                  className=${`inline-flex items-center gap-1 px-1.5 py-0 rounded-full text-[10px] font-bold border ${
+                                    isAllKidsMatch
+                                      ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                                      : "bg-purple-50 text-purple-800 border-purple-300"
+                                  }`}
+                                  title=${matchTip}
+                                >
+                                  ${isAllKidsMatch
+                                    ? `★ All ${exactMatches.length + 1} Kids Match`
+                                    : `★ Same Slot · ${exactMatches.map((m) => m.firstName).join(" + ")}`}
+                                </span>
+                              `}
+                              ${exactMatches.length === 0 && dayMatches.length > 0 && html`
+                                <span
+                                  className="inline-flex items-center gap-1 px-1.5 py-0 rounded-full text-[10px] font-semibold bg-sky-50 text-sky-800 border border-sky-200"
+                                  title=${matchTip}
+                                >
+                                  Same Day · ${dayMatches.map((m) => m.firstName).join(", ")}
+                                </span>
+                              `}
+                            </div>
                           </td>
                           <td className="whitespace-nowrap">
                             ${termBadge ? html`<span className="pill pill-amber font-mono !text-[10px] !py-0 !px-1.5 font-bold">${termBadge}</span>` : html`<span className="muted text-[11px]">—</span>`}

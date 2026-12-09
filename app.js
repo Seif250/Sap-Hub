@@ -2123,7 +2123,7 @@
     const [cache, setCache] = useState({});
     const [recentStudents, setRecentStudents] = useState([]);
     const [syncStatus, setSyncStatus] = useState(null);
-    const [bookingOpen, setBookingOpen] = useState(false);
+    const [bookingWorkspaces, setBookingWorkspaces] = useState({});
     const [bookingInitialClasses, setBookingInitialClasses] = useState(null);
     const [studentTab, setStudentTab] = useState("history");
     const [selectedBookingDetail, setSelectedBookingDetail] = useState(null);
@@ -2219,8 +2219,100 @@
       };
     }
 
+    const activeStudentId = current && current.profile
+      ? String(current.profile.studentId || current.profile.studentNumber || "").padStart(10, "0")
+      : "";
+    const activeWorkspace = activeStudentId ? (bookingWorkspaces[activeStudentId] || null) : null;
+    const bookingOpen = Boolean(activeWorkspace && activeWorkspace.isOpen);
+
+    function updateBookingWorkspace(sId, patchOrFn) {
+      const cleanId = String(sId || activeStudentId || "").padStart(10, "0");
+      if (!cleanId || cleanId === "0000000000") return;
+      setBookingWorkspaces((prev) => {
+        const cur = prev[cleanId] || {};
+        const patch = typeof patchOrFn === "function" ? patchOrFn(cur) : patchOrFn;
+        return { ...prev, [cleanId]: { ...cur, ...patch, updatedAt: Date.now() } };
+      });
+    }
+
+    function openBookingForStudent(sId, extraPatch = {}) {
+      const cleanId = String(sId || activeStudentId || "").padStart(10, "0");
+      if (!cleanId || cleanId === "0000000000") return;
+      updateBookingWorkspace(cleanId, { isOpen: true, ...extraPatch });
+    }
+
+    function closeBookingForStudent(sId) {
+      const cleanId = String(sId || activeStudentId || "").padStart(10, "0");
+      if (!cleanId || cleanId === "0000000000") return;
+      updateBookingWorkspace(cleanId, { isOpen: false });
+    }
+
+    const otherChildrenWorkspaces = useMemo(() => {
+      return Object.entries(bookingWorkspaces)
+        .filter(([wsId, ws]) => wsId !== activeStudentId && ws && Array.isArray(ws.classesList) && ws.classesList.length > 0)
+        .map(([wsId, ws]) => {
+          const cachedRec = cache[wsId];
+          const prof = cachedRec && cachedRec.profile;
+          const derivedM = prof ? deriveStudent(prof, cachedRec.bookings, results) : null;
+          const fullName = SAPC.formatStudentName((prof && prof.fullName) || ws.studentName || wsId);
+          const firstName = SAPC.formatStudentName((prof && prof.firstName) || fullName.split(/\s+/)[0] || wsId);
+          return {
+            studentId: wsId,
+            fullName,
+            firstName,
+            level: (derivedM && (derivedM.recommendedBookingLevel || derivedM.level)) || ws.level || "",
+            classesList: ws.classesList,
+          };
+        });
+    }, [bookingWorkspaces, activeStudentId, cache, results]);
+
+    const familyChildrenList = useMemo(() => {
+      const map = new Map();
+      (results || []).forEach((r) => {
+        const sid = String(r.studentNumber || r.studentId || "").padStart(10, "0");
+        if (!sid || sid === "0000000000") return;
+        const cRec = cache[sid];
+        const ws = bookingWorkspaces[sid];
+        const prof = cRec && cRec.profile;
+        const fullName = SAPC.formatStudentName((prof && prof.fullName) || r.fullName || `${r.firstName || ""} ${r.lastName || ""}` || sid);
+        const derivedM = prof ? deriveStudent(prof, cRec.bookings, results) : null;
+        map.set(sid, {
+          ...r,
+          studentNumber: sid,
+          studentId: sid,
+          fullName,
+          firstName: (prof && prof.firstName) || fullName.split(/\s+/)[0] || sid,
+          level: (derivedM && (derivedM.recommendedBookingLevel || derivedM.level)) || (ws && ws.level) || "",
+          loadedCount: ws && Array.isArray(ws.classesList) ? ws.classesList.length : 0,
+          hasOpenWindow: Boolean(ws && ws.isOpen),
+        });
+      });
+      Object.entries(bookingWorkspaces).forEach(([sid, ws]) => {
+        if (map.has(sid)) return;
+        const cRec = cache[sid];
+        const prof = cRec && cRec.profile;
+        const fullName = SAPC.formatStudentName((prof && prof.fullName) || (ws && ws.studentName) || sid);
+        const derivedM = prof ? deriveStudent(prof, cRec.bookings, results) : null;
+        map.set(sid, {
+          studentNumber: sid,
+          studentId: sid,
+          fullName,
+          firstName: (prof && prof.firstName) || fullName.split(/\s+/)[0] || sid,
+          dob: prof ? prof.dob : "",
+          teachingCentre: prof ? prof.teachingCentre : "",
+          level: (derivedM && (derivedM.recommendedBookingLevel || derivedM.level)) || (ws && ws.level) || "",
+          loadedCount: ws && Array.isArray(ws.classesList) ? ws.classesList.length : 0,
+          hasOpenWindow: Boolean(ws && ws.isOpen),
+        });
+      });
+      return Array.from(map.values());
+    }, [results, cache, bookingWorkspaces]);
+
     async function openRow(row, seq = searchSeqRef.current, forceReload = false) {
       const sId = String(row.studentNumber || row.studentId || "").padStart(10, "0");
+      if (Svc.getActiveRegStudentId && Svc.getActiveRegStudentId() && Svc.getActiveRegStudentId() !== sId && Svc.releaseRegistrationSession) {
+        Svc.releaseRegistrationSession().catch(() => {});
+      }
       // Instant tab switch from memory cache if already fetched!
       if (!forceReload && cache[sId] && !cache[sId].isPartial) {
         setCurrent(cache[sId]);
@@ -2354,14 +2446,14 @@
     // Deep link: http://localhost:8787/#q=<id|phone|email> runs the search on load
     useEffect(() => { if (query) runSearch(); }, []);
 
-    const clear = () => { setQuery(""); setResults(null); setCurrent(null); setCache({}); setError(null); inputRef.current && inputRef.current.focus(); };
+    const clear = () => { setQuery(""); setResults(null); setCurrent(null); setCache({}); setBookingWorkspaces({}); setError(null); inputRef.current && inputRef.current.focus(); };
 
     function handleRebookCancelled(classesOrList) {
       const list = (Array.isArray(classesOrList) ? classesOrList : [classesOrList]).filter(Boolean);
       if (list.length === 0) return;
       const classItems = list.map((b) => (SAPC.cancelledBookingToClassItem ? SAPC.cancelledBookingToClassItem(b) : b));
       setBookingInitialClasses(classItems);
-      setBookingOpen(true);
+      openBookingForStudent(activeStudentId);
     }
 
     function handleBookingCompleted(bookedItems, meta = {}) {
@@ -2665,7 +2757,7 @@
       if (!matchedClass) return;
       setSelectedBookingDetail(null);
       setBookingInitialClasses([matchedClass]);
-      setBookingOpen(true);
+      openBookingForStudent(activeStudentId);
     }
 
     const rebookableInfo = useMemo(() => {
@@ -2679,7 +2771,7 @@
     const ctx = { query, setQuery, runSearch, clear, loading, step, error, setError, results, current, model, pricing, rebookableInfo, seatCheckMap, onCheckSeats: handleCheckSeats, onBookAvailableSeat: handleBookAvailableSeat, inputRef, cache,
       recentStudents,
       pick: (r) => openRow(r), openSettings: () => setSettings(true),
-      bookingOpen, onToggleBooking: () => setBookingOpen((v) => !v),
+      bookingOpen, onToggleBooking: () => bookingOpen ? closeBookingForStudent(activeStudentId) : openBookingForStudent(activeStudentId),
       onRebookCancelled: handleRebookCancelled,
       onInspectBooking: (b) => setSelectedBookingDetail(b),
       onRefreshBalance: handleRefreshBalance,
@@ -2688,7 +2780,7 @@
       studentTab, setStudentTab };
 
     return html`<div className="h-full flex flex-col">
-      <${Header} conn=${conn} onRefresh=${refreshSession} onSettings=${() => setSettings(true)} onOpenBooking=${() => setBookingOpen(true)} hasStudent=${Boolean(current && current.profile)} refreshing=${refreshing} syncStatus=${syncStatus} />
+      <${Header} conn=${conn} onRefresh=${refreshSession} onSettings=${() => setSettings(true)} onOpenBooking=${() => openBookingForStudent(activeStudentId)} hasStudent=${Boolean(current && current.profile)} refreshing=${refreshing} syncStatus=${syncStatus} />
       <div className="flex flex-1 min-h-0">
         <${Sidebar} page=${page} setPage=${setPage} />
         <main className="page-enter flex-1 min-w-0 p-4 overflow-auto scroll-thin" style=${{ background: "var(--surface)" }}>
@@ -2713,12 +2805,25 @@
         canRebook=${Boolean(rebookableInfo && rebookableInfo.rebookableKeys && SAPC.getBookingRebookKey && rebookableInfo.rebookableKeys.has(SAPC.getBookingRebookKey(selectedBookingDetail)))}
         onClose=${() => setSelectedBookingDetail(null)}
       />`}
-      ${bookingOpen && global.BookingModal && html`<${global.BookingModal}
+      ${bookingOpen && activeStudentId && global.BookingModal && html`<${global.BookingModal}
+        key=${activeStudentId}
         current=${current}
         model=${model}
         pricing=${pricing}
         initialClasses=${bookingInitialClasses}
-        onClose=${() => { setBookingOpen(false); setBookingInitialClasses(null); }}
+        savedWorkspace=${activeWorkspace}
+        otherChildrenWorkspaces=${otherChildrenWorkspaces}
+        familyChildren=${familyChildrenList}
+        onSwitchStudent=${(childRow, opts = {}) => {
+          if (!childRow) return;
+          const targetId = String(childRow.studentNumber || childRow.studentId || "").padStart(10, "0");
+          if (opts && opts.openModal && targetId) {
+            openBookingForStudent(targetId);
+          }
+          openRow(childRow);
+        }}
+        onWorkspaceChange=${(patch) => updateBookingWorkspace(activeStudentId, patch)}
+        onClose=${() => { closeBookingForStudent(activeStudentId); setBookingInitialClasses(null); }}
         onBookingCompleted=${(items, meta) => handleBookingCompleted(items, meta)}
       />`}
       ${settings && html`<${SettingsModal}
