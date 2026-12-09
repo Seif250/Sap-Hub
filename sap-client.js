@@ -9,8 +9,8 @@
   const DEFAULT_CONTROLS = {
     studentId: "WD80",
     studentIdList: "WD81",
-    firstName: "WDAA",
-    lastName: "WDD4",
+    firstName: "WDA8",
+    lastName: "WDD2",
     anyName: "WDFC",
     email: "WD02A0",
     telephone: "WD02C9",
@@ -165,9 +165,17 @@
     const events = [];
     const currentIds = new Set(criteriaList.map((c) => c.controlId));
 
-    // Clear ONLY previously dirtied search fields in this SAP session so switching search types
-    // never leaves a stale filter active AND never touches unmounted/shifted field IDs!
-    const allSearchInputIds = (dirtyFieldsSet ? Array.from(dirtyFieldsSet) : []).filter(Boolean);
+    // Explicitly clear all other known search input fields so switching search types (e.g. Phone -> Student ID)
+    // never leaves a stale filter active on the SAP server!
+    const allSearchInputIds = [
+      activeControls.studentId,
+      activeControls.telephone,
+      activeControls.email,
+      activeControls.anyName,
+      activeControls.firstName,
+      activeControls.lastName,
+      ...(dirtyFieldsSet ? Array.from(dirtyFieldsSet) : []),
+    ].filter(Boolean);
 
     const clearedIds = new Set();
     for (const fieldId of allSearchInputIds) {
@@ -527,8 +535,8 @@
     return updatedIds;
   }
 
-  function discoverSearchControls(vdom, rawXml, prevControls) {
-    const controls = { ...DEFAULT_CONTROLS, ...(prevControls || {}) };
+  function discoverSearchControls(vdom, rawXml) {
+    const controls = { ...DEFAULT_CONTROLS };
     if (!vdom && !rawXml) return controls;
 
     if (vdom) {
