@@ -141,6 +141,9 @@ Write-Host "  Keep this window open while using the tool." -ForegroundColor Gray
 Write-Host "=========================================================" -ForegroundColor Cyan
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$rootDir = Split-Path -Parent $scriptDir
+$runtimeDir = Join-Path $scriptDir "runtime"
+if (-not (Test-Path $runtimeDir)) { New-Item -ItemType Directory -Path $runtimeDir -Force | Out-Null }
 
 # Open browser automatically
 Start-Process "http://localhost:$Port"
@@ -176,7 +179,7 @@ $handleHttpRequest = {
         $path = $req.Url.LocalPath
 
         if ($path -eq "/" -or $path -eq "/index.html") {
-            $htmlPath = Join-Path $scriptDir "index.html"
+            $htmlPath = Join-Path $rootDir "index.html"
             if (Test-Path $htmlPath -PathType Leaf) {
                 $fi = [System.IO.FileInfo]::new($htmlPath)
                 $cKey = "$htmlPath|$($fi.LastWriteTimeUtc.Ticks)"
@@ -196,10 +199,10 @@ $handleHttpRequest = {
             return
         }
 
-        # Serve modular static assets (.js, .css, .json, .svg, .png) from sap-hub directory with RAM cache
-        $cleanRelPath = $path.TrimStart('/').Replace('/', '\')
+        # Serve modular static assets (.js, .css, .json, .svg, .png) from root directory with RAM cache
+        $cleanRelPath = if ($path -eq "/tests.html") { "tests\tests.html" } else { $path.TrimStart('/').Replace('/', '\') }
         if ($cleanRelPath -and -not $cleanRelPath.StartsWith("api\") -and $cleanRelPath -notmatch "\.\.") {
-            $staticFilePath = Join-Path $scriptDir $cleanRelPath
+            $staticFilePath = Join-Path $rootDir $cleanRelPath
             if (Test-Path $staticFilePath -PathType Leaf) {
                 $fi = [System.IO.FileInfo]::new($staticFilePath)
                 $ext = $fi.Extension.ToLowerInvariant()
@@ -251,7 +254,7 @@ $handleHttpRequest = {
             $hasSession = [bool]$payload.hasSessionId
 
             if ($syncedCookie) {
-                $cookieFile = Join-Path $scriptDir "active_cookie.txt"
+                $cookieFile = Join-Path (Join-Path $scriptDir "runtime") "active_cookie.txt"
                 [System.IO.File]::WriteAllText($cookieFile, $syncedCookie, [System.Text.Encoding]::UTF8)
                 $sharedState.lastSyncedCookie = $syncedCookie
                 $sharedState.lastSyncedTime = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss")
@@ -272,7 +275,7 @@ $handleHttpRequest = {
             if ($sharedState.lastSyncedCookie) {
                 $cookieContent = [string]$sharedState.lastSyncedCookie
             } else {
-                $cookieFile = Join-Path $scriptDir "active_cookie.txt"
+                $cookieFile = Join-Path (Join-Path $scriptDir "runtime") "active_cookie.txt"
                 if (Test-Path $cookieFile) {
                     $cookieContent = [System.IO.File]::ReadAllText($cookieFile, [System.Text.Encoding]::UTF8)
                     $sharedState.lastSyncedCookie = $cookieContent
@@ -304,7 +307,7 @@ $handleHttpRequest = {
             $rawBody = $reader.ReadToEnd()
             $reader.Close()
 
-            $trafficDir = Join-Path $scriptDir "traffic_logs"
+            $trafficDir = Join-Path (Join-Path $scriptDir "runtime") "traffic_logs"
             if (-not (Test-Path $trafficDir)) { New-Item -ItemType Directory -Path $trafficDir -Force | Out-Null }
             $trafficFile = Join-Path $trafficDir "traffic.jsonl"
 
@@ -350,7 +353,7 @@ $handleHttpRequest = {
                 [System.IO.File]::AppendAllText($trafficFile, $compactLine + "`n", [System.Text.Encoding]::UTF8)
 
                 if ($item.cookie -and $item.cookie.Contains("SAP_SESSIONID")) {
-                    $cookieFile = Join-Path $scriptDir "active_cookie.txt"
+                    $cookieFile = Join-Path (Join-Path $scriptDir "runtime") "active_cookie.txt"
                     [System.IO.File]::WriteAllText($cookieFile, $item.cookie, [System.Text.Encoding]::UTF8)
                     $sharedState.lastSyncedCookie = $item.cookie
                     $sharedState.lastSyncedTime = (Get-Date).ToString("yyyy-MM-ddTHH:mm:ss")
@@ -381,7 +384,7 @@ $handleHttpRequest = {
         }
 
         if ($path -eq "/api/recorder/clear" -and $req.HttpMethod -eq "POST") {
-            $trafficDir = Join-Path $scriptDir "traffic_logs"
+            $trafficDir = Join-Path (Join-Path $scriptDir "runtime") "traffic_logs"
             $trafficFile = Join-Path $trafficDir "traffic.jsonl"
             if (Test-Path $trafficFile) {
                 Set-Content -Path $trafficFile -Value "" -Encoding UTF8
@@ -411,7 +414,7 @@ $handleHttpRequest = {
                 if ($sharedState.lastSyncedCookie) {
                     $cookie = [string]$sharedState.lastSyncedCookie
                 } else {
-                    $cookieFile = Join-Path $scriptDir "active_cookie.txt"
+                    $cookieFile = Join-Path (Join-Path $scriptDir "runtime") "active_cookie.txt"
                     if (Test-Path $cookieFile) {
                         $cookie = [System.IO.File]::ReadAllText($cookieFile, [System.Text.Encoding]::UTF8)
                         $sharedState.lastSyncedCookie = $cookie

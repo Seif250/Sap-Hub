@@ -2109,6 +2109,60 @@
   // ==========================================================================
   // App
   // ==========================================================================
+  const STUDENT_CACHE_KEY = "sap_hub_student_cache_v1";
+  const RECENT_STUDENTS_KEY = "sap_hub_recent_students_v1";
+  const STUDENT_CACHE_MAX_AGE_MS = 30 * 60 * 1000;
+  const STUDENT_CACHE_FRESH_MS = 3 * 60 * 1000;
+  const STUDENT_CACHE_LIMIT = 20;
+
+  function loadSessionJson(key, fallback) {
+    try {
+      const raw = sessionStorage.getItem(key);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function saveSessionJson(key, val) {
+    try {
+      sessionStorage.setItem(key, JSON.stringify(val));
+    } catch (e) {}
+  }
+
+  function loadLocalJson(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      return parsed !== null && parsed !== undefined ? parsed : fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  function saveLocalJson(key, val) {
+    try {
+      localStorage.setItem(key, JSON.stringify(val));
+    } catch (e) {}
+  }
+
+  function loadInitialStudentCache() {
+    const raw = loadSessionJson(STUDENT_CACHE_KEY, {});
+    const now = Date.now();
+    const cleaned = {};
+    for (const [k, v] of Object.entries(raw || {})) {
+      if (!v || v.isPartial || !v.profile) continue;
+      const ts = v.fetchedAt ? new Date(v.fetchedAt).getTime() : 0;
+      if (ts && now - ts < STUDENT_CACHE_MAX_AGE_MS) {
+        cleaned[k] = v;
+      }
+    }
+    return cleaned;
+  }
+
   function App() {
     const [page, setPage] = useState("lookup");
     const [settings, setSettings] = useState(() => location.hash.includes("settings"));
@@ -2120,8 +2174,11 @@
     const [error, setError] = useState(null);
     const [results, setResults] = useState(null);
     const [current, setCurrent] = useState(null); // { profile, bookings, source, fetchedAt, historyError }
-    const [cache, setCache] = useState({});
-    const [recentStudents, setRecentStudents] = useState([]);
+    const [cache, setCache] = useState(() => loadInitialStudentCache());
+    const [recentStudents, setRecentStudents] = useState(() => {
+      const arr = loadLocalJson(RECENT_STUDENTS_KEY, []);
+      return Array.isArray(arr) ? arr.slice(0, 8) : [];
+    });
     const [familyGroups, setFamilyGroups] = useState({});
     const [studentFamilyMap, setStudentFamilyMap] = useState({});
     const [syncStatus, setSyncStatus] = useState(null);
@@ -2135,7 +2192,7 @@
     const [toast, setToast] = useState(null);
     const inputRef = useRef(null);
     const searchSeqRef = useRef(0);
-    const recentStudentsRef = useRef([]);
+    const recentStudentsRef = useRef(recentStudents);
     const familyGroupsRef = useRef({});
     const studentFamilyMapRef = useRef({});
     const resultsRef = useRef(null);
@@ -2146,6 +2203,27 @@
       const t = setTimeout(() => setToast(null), 7000);
       return () => clearTimeout(t);
     }, [toast]);
+
+    // Persist non-partial student cache (capped to 20 most recent) & recent students list
+    useEffect(() => {
+      const entries = Object.entries(cache || {}).filter(([, v]) => v && !v.isPartial && v.profile);
+      entries.sort((a, b) => {
+        const ta = a[1].fetchedAt ? new Date(a[1].fetchedAt).getTime() : 0;
+        const tb = b[1].fetchedAt ? new Date(b[1].fetchedAt).getTime() : 0;
+        return tb - ta;
+      });
+      const trimmed = {};
+      for (const [k, v] of entries.slice(0, STUDENT_CACHE_LIMIT)) {
+        trimmed[k] = v;
+      }
+      saveSessionJson(STUDENT_CACHE_KEY, trimmed);
+    }, [cache]);
+
+    useEffect(() => {
+      if (Array.isArray(recentStudents)) {
+        saveLocalJson(RECENT_STUDENTS_KEY, recentStudents.slice(0, 8));
+      }
+    }, [recentStudents]);
 
     useEffect(() => {
       async function checkSync() {
@@ -2159,12 +2237,18 @@
               if (!location.hash.includes("settings")) {
                 setSettings(false);
               }
+              if (!query && Svc.prewarm) {
+                Svc.prewarm().catch(() => {});
+              }
             }
           }
         } catch (e) {}
       }
       function onVisChange() {
         if (!document.hidden) checkSync();
+      }
+      if (!query && Svc.hasCookie() && Svc.prewarm) {
+        Svc.prewarm().catch(() => {});
       }
       checkSync();
       const interval = setInterval(checkSync, 25000);
@@ -2414,15 +2498,36 @@
         familyGroupId: fgId,
       });
 
-      // Instant tab switch from memory cache if already fetched!
-      if (!forceReload && cache[sId] && !cache[sId].isPartial) {
-        setCurrent(cache[sId]);
-        recordRecentAndPrune(makeRecentEntry(cache[sId].profile), activeFamilyList);
+      // Instant 0ms render from memory/sessionStorage cache (Stale-While-Revalidate!)
+      const cachedRec = cache[sId];
+      if (!forceReload && cachedRec && !cachedRec.isPartial) {
+        setCurrent(cachedRec);
+        recordRecentAndPrune(makeRecentEntry(cachedRec.profile), activeFamilyList);
+        const ageMs = Date.now() - (cachedRec.fetchedAt ? new Date(cachedRec.fetchedAt).getTime() : 0);
+        if (ageMs >= 0 && ageMs < STUDENT_CACHE_FRESH_MS) {
+          return;
+        }
+        // Stale (3-30m): refresh silently in background without blocking spinner
+        Svc.openStudent(
+          row,
+          null,
+          (partial) => {
+            if (seq !== searchSeqRef.current) return;
+            const liveRec = { ...partial, source: "live", fetchedAt: new Date() };
+            setCache((prev) => ({ ...prev, [sId]: liveRec }));
+            setCurrent((curr) => (curr && curr.profile && String(curr.profile.studentId).padStart(10, "0") === sId ? liveRec : curr));
+          }
+        ).then((r) => {
+          if (seq !== searchSeqRef.current || !r) return;
+          const finalRec = { ...r, source: "live", isPartial: false };
+          setCache((prev) => ({ ...prev, [sId]: finalRec }));
+          setCurrent((curr) => (curr && curr.profile && String(curr.profile.studentId).padStart(10, "0") === sId ? finalRec : curr));
+        }).catch(() => {});
         return;
       }
 
       // 1. Immediately show initial student card from row info so user sees it right away!
-      const initialRec = cache[sId] || makeInitialRecord(row);
+      const initialRec = cachedRec || makeInitialRecord(row);
       setCurrent(initialRec);
       recordRecentAndPrune(makeRecentEntry(initialRec.profile), activeFamilyList);
       setLoading(true);
@@ -2578,6 +2683,7 @@
       setResults(null);
       setCurrent(null);
       setCache({});
+      try { sessionStorage.removeItem(STUDENT_CACHE_KEY); } catch (e) {}
       setBookingWorkspaces({});
       setRegDetailsCache({});
       setSeatCheckMap({});

@@ -13,8 +13,11 @@
   const vdom = document.createElement("div");
   const dirty = new Set();
   const fpl9Cache = new Map(); // studentId -> { data, ts }
-  const FPL9_TTL_MS = 60000;
+  const fpl9InFlight = new Map(); // studentId -> Promise
+  const FPL9_TTL_MS = 120000;
   const MAX_FPL9_CACHE = 12;
+  let prewarmPromise = null;
+  let lastActivityTs = 0;
 
   function setBoundedFpl9Cache(cleanId, data) {
     const now = Date.now();
@@ -48,16 +51,43 @@
     return !!SAP.parsePastedAuth(getCookie()).cookie;
   }
 
-  // --- Extension Direct Bridge State & Communication ---
+  // --- Extension Direct Bridge State & O(1) Global Message Dispatcher ---
   let extensionBridgeAvailable = !!document.documentElement.getAttribute("data-sap-hub-bridge");
   let extensionBridgeVersion = document.documentElement.getAttribute("data-sap-hub-bridge") || null;
   let extensionPingChecked = extensionBridgeAvailable;
+  const pendingBridgeReqs = new Map(); // requestId -> { resolve, reject, timer, mode }
+  let bridgeReqSeq = 0;
 
   window.addEventListener("message", (evt) => {
-    if (evt.data && evt.data.source === "SAP_BRIDGE" && (evt.data.type === "ANNOUNCE" || evt.data.type === "PONG")) {
+    const data = evt && evt.data;
+    if (!data || data.source !== "SAP_BRIDGE") return;
+
+    if (data.type === "ANNOUNCE" || data.type === "PONG") {
       extensionBridgeAvailable = true;
       extensionPingChecked = true;
-      if (evt.data.version) extensionBridgeVersion = evt.data.version;
+      if (data.version) extensionBridgeVersion = data.version;
+      // Resolve any pending PING waiters
+      for (const [reqId, entry] of pendingBridgeReqs.entries()) {
+        if (entry.mode === "ping" && (reqId === data.requestId || data.type === "ANNOUNCE" || data.type === "PONG")) {
+          clearTimeout(entry.timer);
+          pendingBridgeReqs.delete(reqId);
+          entry.resolve(true);
+        }
+      }
+      return;
+    }
+
+    if (!data.requestId) return;
+    const entry = pendingBridgeReqs.get(data.requestId);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    pendingBridgeReqs.delete(data.requestId);
+
+    if (entry.mode === "proxy") {
+      if (data.error) entry.reject(new Error(data.error));
+      else entry.resolve(data.response);
+    } else {
+      entry.resolve(data);
     }
   });
 
@@ -65,69 +95,37 @@
     if (extensionBridgeAvailable) return Promise.resolve(true);
     if (extensionPingChecked) return Promise.resolve(false);
     return new Promise((resolve) => {
-      const requestId = "ping_" + Math.random().toString(36).slice(2);
+      const requestId = "ping_" + (++bridgeReqSeq) + "_" + Math.random().toString(36).slice(2, 7);
       const timer = setTimeout(() => {
-        window.removeEventListener("message", handler);
+        pendingBridgeReqs.delete(requestId);
         extensionPingChecked = true;
         resolve(false);
       }, timeoutMs);
-
-      function handler(e) {
-        if (e.data && e.data.source === "SAP_BRIDGE" && (e.data.requestId === requestId || e.data.type === "PONG" || e.data.type === "ANNOUNCE")) {
-          clearTimeout(timer);
-          window.removeEventListener("message", handler);
-          extensionBridgeAvailable = true;
-          extensionPingChecked = true;
-          if (e.data.version) extensionBridgeVersion = e.data.version;
-          resolve(true);
-        }
-      }
-
-      window.addEventListener("message", handler);
+      pendingBridgeReqs.set(requestId, { resolve, reject: () => resolve(false), timer, mode: "ping" });
       window.postMessage({ source: "SAP_HUB_CLIENT", type: "PING", requestId }, "*");
     });
   }
 
   function callExtensionProxy(payload, timeoutMs = 65000) {
     return new Promise((resolve, reject) => {
-      const requestId = "sap_req_" + Date.now() + "_" + Math.random().toString(36).slice(2);
+      const requestId = "sap_req_" + (++bridgeReqSeq) + "_" + Date.now();
       const timer = setTimeout(() => {
-        window.removeEventListener("message", handler);
+        pendingBridgeReqs.delete(requestId);
         reject(new Error("SAP request timed out via Chrome Extension bridge (65s)"));
       }, timeoutMs);
-
-      function handler(e) {
-        if (!e.data || e.data.source !== "SAP_BRIDGE" || e.data.requestId !== requestId) return;
-        clearTimeout(timer);
-        window.removeEventListener("message", handler);
-        if (e.data.error) {
-          reject(new Error(e.data.error));
-        } else {
-          resolve(e.data.response);
-        }
-      }
-
-      window.addEventListener("message", handler);
+      pendingBridgeReqs.set(requestId, { resolve, reject, timer, mode: "proxy" });
       window.postMessage({ source: "SAP_HUB_CLIENT", type: "SAP_PROXY", requestId, payload }, "*");
     });
   }
 
   function callExtensionAction(type, payload = {}, timeoutMs = 1500) {
     return new Promise((resolve) => {
-      const requestId = "act_" + Date.now() + "_" + Math.random().toString(36).slice(2);
+      const requestId = "act_" + (++bridgeReqSeq) + "_" + Date.now();
       const timer = setTimeout(() => {
-        window.removeEventListener("message", handler);
+        pendingBridgeReqs.delete(requestId);
         resolve(null);
       }, timeoutMs);
-
-      function handler(e) {
-        if (!e.data || e.data.source !== "SAP_BRIDGE" || e.data.requestId !== requestId) return;
-        clearTimeout(timer);
-        window.removeEventListener("message", handler);
-        resolve(e.data);
-      }
-
-      window.addEventListener("message", handler);
+      pendingBridgeReqs.set(requestId, { resolve, reject: () => resolve(null), timer, mode: "action" });
       window.postMessage({ source: "SAP_HUB_CLIENT", type, requestId, payload }, "*");
     });
   }
@@ -139,6 +137,7 @@
       try {
         const extRes = await callExtensionProxy({ url, method, cookie, body, referer: SAP.BASE_SAP_URL });
         if (extRes && (extRes.ok || extRes.status)) {
+          lastActivityTs = Date.now();
           return extRes;
         }
       } catch (err) {
@@ -165,12 +164,15 @@
           await new Promise((r) => setTimeout(r, 250));
           continue;
         }
-        throw new Error("Unable to connect to SAP. Make sure the SAP Copilot Chrome Extension is installed and active in this browser, or server.ps1 is running.");
+        throw new Error("Unable to connect to SAP. Make sure the SAP Copilot Chrome Extension is installed and active in this browser, or sap-hub-server.exe / server.ps1 is running.");
       }
     }
     const data = await resp.json();
     if (!data.ok && data.error && data.error.includes("Cloudflare cannot route directly")) {
       throw new Error("SAP Connection Error: Please install/reload the SAP Copilot Chrome Extension to connect directly from Cloudflare Pages!");
+    }
+    if (data && (data.ok || data.status)) {
+      lastActivityTs = Date.now();
     }
     return data;
   }
@@ -462,108 +464,120 @@
       if (cachedBal && Date.now() - cachedBal.ts < FPL9_TTL_MS) {
         return cachedBal.data;
       }
+      if (fpl9InFlight.has(cleanId)) {
+        return fpl9InFlight.get(cleanId);
+      }
     } else {
       fpl9Cache.delete(cleanId);
     }
 
-    let effectiveCookie = cookie || SAP.parsePastedAuth(getCookie()).cookie;
-    if (!effectiveCookie) {
-      const synced = await fetchServerSyncedCookie();
-      if (synced && synced.cookie) {
-        effectiveCookie = SAP.parsePastedAuth(synced.cookie).cookie;
+    const work = (async () => {
+      let effectiveCookie = cookie || SAP.parsePastedAuth(getCookie()).cookie;
+      if (!effectiveCookie) {
+        const synced = await fetchServerSyncedCookie();
+        if (synced && synced.cookie) {
+          effectiveCookie = SAP.parsePastedAuth(synced.cookie).cookie;
+        }
       }
-    }
 
-    // 1. Direct SAP ITS WebGUI FPL9 2-step handshake
-    try {
-      const fpl9InitUrl =
-        `${SAP.SAP_ORIGIN}/sap/bc/gui/sap/its/webgui?%7etransaction=*APB_LPD_CALL_B_I_TXN%20` +
-        `P_ROLE%3dFPM_NAV_2%3bP_APPL%3dYOU_CAN_ALSO%3bP_TCODE%3dFPL9%3bP_SELSCR%3dX%3b` +
-        `P_PRGRAM%3dSAPLFKL9%3bP_DYNNR%3d0100%3bP_OKCODE%3d%3bP_ENCMTH%3d%3b` +
-        `P_OBJECT%3dFKKL1-GPART%252521${cleanId}%3bP_CTO%3dEA%3bDYNP_OKCODE%3donli%3b` +
-        `&~nosplash=1&sap-language=EN&sap-client=100`;
+      // 1. Direct SAP ITS WebGUI FPL9 2-step handshake
+      try {
+        const fpl9InitUrl =
+          `${SAP.SAP_ORIGIN}/sap/bc/gui/sap/its/webgui?%7etransaction=*APB_LPD_CALL_B_I_TXN%20` +
+          `P_ROLE%3dFPM_NAV_2%3bP_APPL%3dYOU_CAN_ALSO%3bP_TCODE%3dFPL9%3bP_SELSCR%3dX%3b` +
+          `P_PRGRAM%3dSAPLFKL9%3bP_DYNNR%3d0100%3bP_OKCODE%3d%3bP_ENCMTH%3d%3b` +
+          `P_OBJECT%3dFKKL1-GPART%252521${cleanId}%3bP_CTO%3dEA%3bDYNP_OKCODE%3donli%3b` +
+          `&~nosplash=1&sap-language=EN&sap-client=100`;
 
-      const step1 = await proxy({ url: fpl9InitUrl, method: "GET", cookie: effectiveCookie });
-      if (step1 && step1.ok && step1.body) {
-        const html1 = String(step1.body);
-        const moinMatch = html1.match(/moin\s*[:=]\s*["']([A-F0-9]+)["']/i);
-        const pathMatch =
-          html1.match(/startParam\s*:\s*['"]~path=([^'"]+)['"]/i) ||
-          html1.match(/(\/sap\([^)]+\)\/bc\/gui\/sap\/its\/webgui)/i);
+        const step1 = await proxy({ url: fpl9InitUrl, method: "GET", cookie: effectiveCookie });
+        if (step1 && step1.ok && step1.body) {
+          const html1 = String(step1.body);
+          const moinMatch = html1.match(/moin\s*[:=]\s*["']([A-F0-9]+)["']/i);
+          const pathMatch =
+            html1.match(/startParam\s*:\s*['"]~path=([^'"]+)['"]/i) ||
+            html1.match(/(\/sap\([^)]+\)\/bc\/gui\/sap\/its\/webgui)/i);
 
-        if (moinMatch && pathMatch) {
-          const moin = moinMatch[1];
-          const wgPath = pathMatch[1].replace(/\/$/, "");
-          const wgCookie = SAP.mergeCookies(effectiveCookie, step1.setCookie);
-          const step2Url = `${SAP.SAP_ORIGIN}${wgPath}/state/ur`;
-          const svgEnc = encodeURIComponent(SAP.SAP_ORIGIN + "/sap/public/icmandir/its/ls/theming/UR/c2/sap_fiori_3/svg/libs/SAPGUI-icons.svg");
-          const ciParams =
-            `ClientWidth=2600;ClientHeight=10000;ScreenOrientation=landscape;` +
-            `ThemedLayoutPaddingTop=16;ThemedLayoutPaddingBottom=16;ThemedLayoutPaddingLeft=48;ThemedLayoutPaddingRight=48;` +
-            `ThemedTableRowHeightStandard=33;ThemedScrollbarDimension=17;ThemedDocumentBackgroundColor=rgb(247, 247, 247);` +
-            `ThemedSvgLibs=${svgEnc};ThemedRasterHeight=32;ThemedRasterWidth=10;ThemedAbapListRasterHeight=27;ThemedAbapListRasterWidth=8;` +
-            `sapthemecat=3;ThemeID=sap_fiori_3;SapThemeID=sap_fiori_3;DeviceType=DESKTOP;Platform=Windows;` +
-            `ThemedTableRowHeight=25;sapurisfioritheme=1;theme=sap_fiori_3;sapbasetheme=sap_fiori_3;` +
-            `ThemedValueHelpWidth=1080;ThemedValueHelpHeight=700;` +
-            `~webguiScreenWidth=2600;~webguiScreenHeight=10000;~webguiUserAreaWidth=2500;~webguiUserAreaHeight=9800`;
-          const step2Body =
-            `moin=${moin}&~RG_WEBGUI=X&sap-statistics=true&~path=${wgPath}&` +
-            ciParams.replace(/;/g, "&") +
-            `&~ci_result=${ciParams}`;
+          if (moinMatch && pathMatch) {
+            const moin = moinMatch[1];
+            const wgPath = pathMatch[1].replace(/\/$/, "");
+            const wgCookie = SAP.mergeCookies(effectiveCookie, step1.setCookie);
+            const step2Url = `${SAP.SAP_ORIGIN}${wgPath}/state/ur`;
+            const svgEnc = encodeURIComponent(SAP.SAP_ORIGIN + "/sap/public/icmandir/its/ls/theming/UR/c2/sap_fiori_3/svg/libs/SAPGUI-icons.svg");
+            const ciParams =
+              `ClientWidth=2600;ClientHeight=10000;ScreenOrientation=landscape;` +
+              `ThemedLayoutPaddingTop=16;ThemedLayoutPaddingBottom=16;ThemedLayoutPaddingLeft=48;ThemedLayoutPaddingRight=48;` +
+              `ThemedTableRowHeightStandard=33;ThemedScrollbarDimension=17;ThemedDocumentBackgroundColor=rgb(247, 247, 247);` +
+              `ThemedSvgLibs=${svgEnc};ThemedRasterHeight=32;ThemedRasterWidth=10;ThemedAbapListRasterHeight=27;ThemedAbapListRasterWidth=8;` +
+              `sapthemecat=3;ThemeID=sap_fiori_3;SapThemeID=sap_fiori_3;DeviceType=DESKTOP;Platform=Windows;` +
+              `ThemedTableRowHeight=25;sapurisfioritheme=1;theme=sap_fiori_3;sapbasetheme=sap_fiori_3;` +
+              `ThemedValueHelpWidth=1080;ThemedValueHelpHeight=700;` +
+              `~webguiScreenWidth=2600;~webguiScreenHeight=10000;~webguiUserAreaWidth=2500;~webguiUserAreaHeight=9800`;
+            const step2Body =
+              `moin=${moin}&~RG_WEBGUI=X&sap-statistics=true&~path=${wgPath}&` +
+              ciParams.replace(/;/g, "&") +
+              `&~ci_result=${ciParams}`;
 
-          const step2 = await proxy({ url: step2Url, method: "POST", cookie: wgCookie, body: step2Body });
-          const wgCookie2 = SAP.mergeCookies(wgCookie, step2 && step2.setCookie);
+            const step2 = await proxy({ url: step2Url, method: "POST", cookie: wgCookie, body: step2Body });
+            const wgCookie2 = SAP.mergeCookies(wgCookie, step2 && step2.setCookie);
 
-          // Always release the temporary ITS WebGUI session slot asynchronously so 6+ student lookups never hit GUI session limits
-          const releaseWebGui = () => {
-            proxy({
-              url: `${step2Url}?~singleTransaction=1`,
-              method: "POST",
-              cookie: wgCookie2,
-              body: `moin=${moin}&~WEBGUI_EXIT=X`,
-            }).catch(() => {});
-          };
+            // Always release the temporary ITS WebGUI session slot asynchronously so 6+ student lookups never hit GUI session limits
+            const releaseWebGui = () => {
+              proxy({
+                url: `${step2Url}?~singleTransaction=1`,
+                method: "POST",
+                cookie: wgCookie2,
+                body: `moin=${moin}&~WEBGUI_EXIT=X`,
+              }).catch(() => {});
+            };
 
-          if (step2 && step2.ok && step2.body) {
-            const bodyStr = String(step2.body);
-            const hasValidFpl9 =
-              bodyStr.includes("userarealist0") ||
-              bodyStr.includes("urColorTotal") ||
-              bodyStr.includes("No items selected") ||
-              bodyStr.includes("wnd[0]/usr/lbl[");
+            if (step2 && step2.ok && step2.body) {
+              const bodyStr = String(step2.body);
+              const hasValidFpl9 =
+                bodyStr.includes("userarealist0") ||
+                bodyStr.includes("urColorTotal") ||
+                bodyStr.includes("No items selected") ||
+                bodyStr.includes("wnd[0]/usr/lbl[");
 
-            if (hasValidFpl9) {
-              const parsedBal = SAP.parseAccountBalance(bodyStr);
-              releaseWebGui();
-              if (parsedBal && parsedBal.fetchedFromSap) {
-                setBoundedFpl9Cache(cleanId, parsedBal);
-                return parsedBal;
+              if (hasValidFpl9) {
+                const parsedBal = SAP.parseAccountBalance(bodyStr);
+                releaseWebGui();
+                if (parsedBal && parsedBal.fetchedFromSap) {
+                  setBoundedFpl9Cache(cleanId, parsedBal);
+                  return parsedBal;
+                }
               }
             }
+            releaseWebGui();
           }
-          releaseWebGui();
         }
+      } catch (e) {
+        console.warn("Direct FPL9 WebGUI balance check failed:", e);
       }
-    } catch (e) {
-      console.warn("Direct FPL9 WebGUI balance check failed:", e);
-    }
 
-    // 2. Fallback: Check recorder cache only if it explicitly belongs to this studentId
+      // 2. Fallback: Check recorder cache only if it explicitly belongs to this studentId
+      try {
+        const recentRes = await fetch("/api/recorder/recent").then((r) => r.json()).catch(() => null);
+        if (recentRes && Array.isArray(recentRes.items)) {
+          const fpl9Entry = recentRes.items.slice().reverse().find((i) => {
+            const body = i.fullResponse || i.responseSnippet || "";
+            return ((i.url && i.url.includes("webgui")) || (i.action && i.action.includes("Account balance"))) && body.includes(cleanId);
+          });
+          if (fpl9Entry) {
+            const bodyToParse = fpl9Entry.fullResponse || fpl9Entry.responseSnippet || "";
+            if (bodyToParse) return SAP.parseAccountBalance(bodyToParse);
+          }
+        }
+      } catch (e) { }
+
+      return null;
+    })();
+
+    fpl9InFlight.set(cleanId, work);
     try {
-      const recentRes = await fetch("/api/recorder/recent").then((r) => r.json()).catch(() => null);
-      if (recentRes && Array.isArray(recentRes.items)) {
-        const fpl9Entry = recentRes.items.slice().reverse().find((i) => {
-          const body = i.fullResponse || i.responseSnippet || "";
-          return ((i.url && i.url.includes("webgui")) || (i.action && i.action.includes("Account balance"))) && body.includes(cleanId);
-        });
-        if (fpl9Entry) {
-          const bodyToParse = fpl9Entry.fullResponse || fpl9Entry.responseSnippet || "";
-          if (bodyToParse) return SAP.parseAccountBalance(bodyToParse);
-        }
-      }
-    } catch (e) { }
-
-    return null;
+      return await work;
+    } finally {
+      fpl9InFlight.delete(cleanId);
+    }
   }
 
   /**
@@ -1179,6 +1193,39 @@
     return { ok: true, session: sess };
   }
 
+  /**
+   * Silently pre-warms an SAP SEARCH session in the background before the agent runs their first query.
+   */
+  async function prewarm() {
+    if (session && Date.now() - lastActivityTs < 10 * 60 * 1000) {
+      return session;
+    }
+    if (prewarmPromise) return prewarmPromise;
+
+    prewarmPromise = (async () => {
+      try {
+        if (!hasCookie()) {
+          const synced = await fetchServerSyncedCookie();
+          if (!synced || !synced.cookie || !/SAP_SESSIONID/i.test(synced.cookie)) {
+            return null;
+          }
+        } else if (!/SAP_SESSIONID/i.test(getCookie())) {
+          return null;
+        }
+        return await withSapLock(async () => {
+          if (session && Date.now() - lastActivityTs < 10 * 60 * 1000) return session;
+          return connect();
+        });
+      } catch (e) {
+        return null;
+      } finally {
+        prewarmPromise = null;
+      }
+    })();
+
+    return prewarmPromise;
+  }
+
   global.SapService = {
     getCookie,
     setCookie,
@@ -1186,13 +1233,16 @@
     fetchServerSyncedCookie,
     detectQuery,
     connect,
+    prewarm,
     testAndSave,
     search,
     openStudent,
     fetchStudentAccountBalance,
     reset: () => {
       session = null;
+      lastActivityTs = 0;
       fpl9Cache.clear();
+      fpl9InFlight.clear();
       if (global.SapService._resetRegSession) global.SapService._resetRegSession();
     },
     invalidateBalanceCache: (studentId) => {

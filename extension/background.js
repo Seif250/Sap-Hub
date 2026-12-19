@@ -1,10 +1,12 @@
 // ============================================================================
-// SAP Copilot Auto-Sync Extension - Background Service Worker (v1.2.2)
+// SAP Copilot Auto-Sync Extension - Background Service Worker (v1.3.0 - Turbo)
 // - Isolated Direct Extension Bridge (NEVER touches open SAP browser tabs!)
-// - Strict tabIds:[-1] + excludedInitiatorDomains DNR scoping & cleanup
-// - Zero global cookie-jar mutation during SAP_PROXY requests
+// - RAM-cached Session DNR rules with tabIds:[-1] + excludedInitiatorDomains
+// - Persistent Port keep-alive + zero global cookie-jar mutation in Safe Mode
+// - Preserves optional Legacy Global Cookie/DNR Mode toggle for testing
 // ============================================================================
 
+const EXTENSION_VERSION = "1.3.0";
 const SAP_TARGET_URL = "https://prd-sap.sms.britishcouncil.org/sap/bc/webdynpro/sap/z_her_wa_student";
 const SAP_DOMAINS = [
   "prd-sap.sms.britishcouncil.org",
@@ -13,13 +15,18 @@ const SAP_DOMAINS = [
 ];
 const LOCAL_ENDPOINT = "http://localhost:8787/api/sync-cookies";
 const DNR_RULE_BASE_ID = 8888;
+const SAFE_WD_RULE_ID = 8889;
+const SAFE_OTHER_RULE_ID = 8890;
 const DNR_RULE_MAX_SLOTS = 50;
 
 let lastSyncTime = null;
 let lastSyncedHash = "";
-let nextRuleSlot = 0;
 let legacyGlobalCookieMode = false;
 let lastInjectedCookie = "";
+const safeRuleCache = {
+  [SAFE_WD_RULE_ID]: "",
+  [SAFE_OTHER_RULE_ID]: ""
+};
 
 // In-memory cookie cache for instant zero-overhead responses
 let cachedCookies = {
@@ -31,17 +38,52 @@ let cachedCookies = {
 let isCookieRefreshing = false;
 
 /**
- * Removes any leftover DNR rules created by this extension so open SAP tabs are never affected.
+ * Removes any leftover dynamic & session DNR rules created by this extension so open SAP tabs are never affected.
  */
-async function cleanupAllProxyDnrRules() {
+function resetSafeRuleCache() {
+  safeRuleCache[SAFE_WD_RULE_ID] = "";
+  safeRuleCache[SAFE_OTHER_RULE_ID] = "";
+}
+
+async function clearSafeSessionRules() {
+  resetSafeRuleCache();
   try {
-    if (!chrome.declarativeNetRequest || !chrome.declarativeNetRequest.getDynamicRules) return;
-    const existing = await chrome.declarativeNetRequest.getDynamicRules();
-    const idsToRemove = existing
-      .map((r) => r.id)
-      .filter((id) => id >= DNR_RULE_BASE_ID && id < DNR_RULE_BASE_ID + DNR_RULE_MAX_SLOTS + 10);
-    if (idsToRemove.length > 0) {
-      await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: idsToRemove });
+    if (chrome.declarativeNetRequest && chrome.declarativeNetRequest.updateSessionRules) {
+      await chrome.declarativeNetRequest.updateSessionRules({
+        removeRuleIds: [SAFE_WD_RULE_ID, SAFE_OTHER_RULE_ID]
+      });
+    }
+  } catch (e) {}
+  try {
+    if (chrome.declarativeNetRequest && chrome.declarativeNetRequest.updateDynamicRules) {
+      await chrome.declarativeNetRequest.updateDynamicRules({
+        removeRuleIds: [SAFE_WD_RULE_ID, SAFE_OTHER_RULE_ID]
+      });
+    }
+  } catch (e) {}
+}
+
+async function cleanupAllProxyDnrRules() {
+  resetSafeRuleCache();
+  try {
+    if (!chrome.declarativeNetRequest) return;
+    if (chrome.declarativeNetRequest.getDynamicRules && chrome.declarativeNetRequest.updateDynamicRules) {
+      const existingDyn = await chrome.declarativeNetRequest.getDynamicRules();
+      const dynIds = existingDyn
+        .map((r) => r.id)
+        .filter((id) => id >= DNR_RULE_BASE_ID && id < DNR_RULE_BASE_ID + DNR_RULE_MAX_SLOTS + 12);
+      if (dynIds.length > 0) {
+        await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: dynIds });
+      }
+    }
+    if (chrome.declarativeNetRequest.getSessionRules && chrome.declarativeNetRequest.updateSessionRules) {
+      const existingSes = await chrome.declarativeNetRequest.getSessionRules();
+      const sesIds = existingSes
+        .map((r) => r.id)
+        .filter((id) => id >= DNR_RULE_BASE_ID && id < DNR_RULE_BASE_ID + DNR_RULE_MAX_SLOTS + 12);
+      if (sesIds.length > 0) {
+        await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: sesIds });
+      }
     }
   } catch (e) {}
 }
@@ -131,56 +173,78 @@ async function refreshCachedCookies() {
 }
 
 /**
- * Installs a strictly scoped, temporary DNR rule for a single background service worker fetch().
- * Scoped with tabIds: [-1] and excludedInitiatorDomains: ["britishcouncil.org"] so open SAP tabs
- * are NEVER touched. Also strips Set-Cookie on the proxy response so it never overwrites tab cookies.
+ * Ensures a strictly scoped, RAM-cached session DNR rule exists for the service worker fetch().
+ * Splits Web Dynpro (8889, priority 999) and WebGUI/other (8890, priority 998) so parallel
+ * openStudent + FPL9 calls never collide. Scoped with tabIds: [-1] and
+ * excludedInitiatorDomains: ["britishcouncil.org"] so open SAP tabs are NEVER touched.
  */
-async function installScopedDnrRule(ruleId, reqHeaders) {
-  if (!chrome.declarativeNetRequest || !chrome.declarativeNetRequest.updateDynamicRules) return;
+async function ensureSafeScopedRule(targetUrl, cookie, referer) {
+  if (!chrome.declarativeNetRequest) return;
+  const isWd = targetUrl.includes("/sap/bc/webdynpro/");
+  const ruleId = isWd ? SAFE_WD_RULE_ID : SAFE_OTHER_RULE_ID;
+  const urlFilter = isWd
+    ? "||prd-sap.sms.britishcouncil.org/sap/bc/webdynpro/"
+    : "||prd-sap.sms.britishcouncil.org";
+  const priority = isWd ? 999 : 998;
+  const sig = `${cookie || ""}\n${referer || ""}`;
+
+  // 0ms fast path: header rule already active in RAM with identical Cookie + Referer!
+  if (safeRuleCache[ruleId] === sig) return;
+
+  const reqHeaders = [
+    { header: "Referer", operation: "set", value: referer },
+    { header: "Accept-Language", operation: "set", value: "en-GB,en;q=0.9,en-US;q=0.8" },
+    { header: "X-Requested-With", operation: "set", value: "XMLHttpRequest" },
+    { header: "X-XHR-Logon", operation: "set", value: "accept" }
+  ];
+  if (cookie) {
+    reqHeaders.push({ header: "Cookie", operation: "set", value: cookie });
+  }
+
   const condition = {
-    urlFilter: "||prd-sap.sms.britishcouncil.org",
+    urlFilter,
     tabIds: [-1],
     excludedInitiatorDomains: ["britishcouncil.org"],
     resourceTypes: ["xmlhttprequest", "other"]
   };
 
-  try {
-    await chrome.declarativeNetRequest.updateDynamicRules({
-      removeRuleIds: [ruleId],
-      addRules: [{
-        id: ruleId,
-        priority: 999,
-        action: {
-          type: "modifyHeaders",
-          requestHeaders: reqHeaders,
-          responseHeaders: [{ header: "set-cookie", operation: "remove" }]
-        },
-        condition
-      }]
-    });
-  } catch (err) {
-    // Fallback if browser version rejects responseHeaders modification on set-cookie
-    await chrome.declarativeNetRequest.updateDynamicRules({
-      removeRuleIds: [ruleId],
-      addRules: [{
-        id: ruleId,
-        priority: 999,
-        action: {
-          type: "modifyHeaders",
-          requestHeaders: reqHeaders
-        },
-        condition
-      }]
-    }).catch(() => {});
-  }
-}
+  const ruleWithRespStrip = {
+    id: ruleId,
+    priority,
+    action: {
+      type: "modifyHeaders",
+      requestHeaders: reqHeaders,
+      responseHeaders: [{ header: "set-cookie", operation: "remove" }]
+    },
+    condition
+  };
 
-async function removeScopedDnrRule(ruleId) {
+  const ruleReqOnly = {
+    id: ruleId,
+    priority,
+    action: {
+      type: "modifyHeaders",
+      requestHeaders: reqHeaders
+    },
+    condition
+  };
+
+  const applyFn = chrome.declarativeNetRequest.updateSessionRules
+    ? chrome.declarativeNetRequest.updateSessionRules.bind(chrome.declarativeNetRequest)
+    : chrome.declarativeNetRequest.updateDynamicRules
+      ? chrome.declarativeNetRequest.updateDynamicRules.bind(chrome.declarativeNetRequest)
+      : null;
+  if (!applyFn) return;
+
   try {
-    if (chrome.declarativeNetRequest && chrome.declarativeNetRequest.updateDynamicRules) {
-      await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [ruleId] });
-    }
-  } catch (e) {}
+    await applyFn({ removeRuleIds: [ruleId], addRules: [ruleWithRespStrip] });
+    safeRuleCache[ruleId] = sig;
+  } catch (err) {
+    try {
+      await applyFn({ removeRuleIds: [ruleId], addRules: [ruleReqOnly] });
+      safeRuleCache[ruleId] = sig;
+    } catch (e2) {}
+  }
 }
 
 /**
@@ -228,16 +292,6 @@ async function handleSapProxy(payload) {
     Promise.all(promises).catch(() => {});
   }
 
-  const reqHeaders = [
-    { header: "Referer", operation: "set", value: referer },
-    { header: "Accept-Language", operation: "set", value: "en-GB,en;q=0.9,en-US;q=0.8" },
-    { header: "X-Requested-With", operation: "set", value: "XMLHttpRequest" },
-    { header: "X-XHR-Logon", operation: "set", value: "accept" }
-  ];
-  if (cookie) {
-    reqHeaders.push({ header: "Cookie", operation: "set", value: cookie });
-  }
-
   const fetchHeaders = {
     "Accept": "*/*",
     "Accept-Language": "en-GB,en;q=0.9,en-US;q=0.8",
@@ -248,17 +302,22 @@ async function handleSapProxy(payload) {
     fetchHeaders["Content-Type"] = "application/x-www-form-urlencoded; charset=utf-8";
   }
 
-  const ruleId = legacyGlobalCookieMode
-    ? DNR_RULE_BASE_ID
-    : DNR_RULE_BASE_ID + (nextRuleSlot++ % DNR_RULE_MAX_SLOTS);
-
   if (legacyGlobalCookieMode) {
+    const reqHeaders = [
+      { header: "Referer", operation: "set", value: referer },
+      { header: "Accept-Language", operation: "set", value: "en-GB,en;q=0.9,en-US;q=0.8" },
+      { header: "X-Requested-With", operation: "set", value: "XMLHttpRequest" },
+      { header: "X-XHR-Logon", operation: "set", value: "accept" }
+    ];
+    if (cookie) {
+      reqHeaders.push({ header: "Cookie", operation: "set", value: cookie });
+    }
     try {
       if (chrome.declarativeNetRequest && chrome.declarativeNetRequest.updateDynamicRules) {
         await chrome.declarativeNetRequest.updateDynamicRules({
-          removeRuleIds: [ruleId],
+          removeRuleIds: [DNR_RULE_BASE_ID],
           addRules: [{
-            id: ruleId,
+            id: DNR_RULE_BASE_ID,
             priority: 1,
             action: { type: "modifyHeaders", requestHeaders: reqHeaders },
             condition: {
@@ -270,7 +329,7 @@ async function handleSapProxy(payload) {
       }
     } catch (e) {}
   } else {
-    await installScopedDnrRule(ruleId, reqHeaders);
+    await ensureSafeScopedRule(targetUrl, cookie, referer);
   }
 
   try {
@@ -304,10 +363,6 @@ async function handleSapProxy(payload) {
       error: "SAP Network Request Failed: " + (err.name === "AbortError" ? "Request timed out after 60s" : err.message),
       body: ""
     };
-  } finally {
-    if (!legacyGlobalCookieMode) {
-      await removeScopedDnrRule(ruleId);
-    }
   }
 }
 
@@ -417,13 +472,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     legacyGlobalCookieMode = !!msg.enabled;
     lastInjectedCookie = "";
     chrome.storage.local.set({ legacyGlobalCookieMode }, () => {
-      if (!legacyGlobalCookieMode) {
-        cleanupAllProxyDnrRules().then(() => {
-          sendResponse({ ok: true, legacyGlobalCookieMode });
-        });
-      } else {
+      const task = legacyGlobalCookieMode
+        ? clearSafeSessionRules()
+        : cleanupAllProxyDnrRules();
+      task.then(() => {
         sendResponse({ ok: true, legacyGlobalCookieMode });
-      }
+      });
     });
     return true;
   }
@@ -431,10 +485,49 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   return false;
 });
 
+// 5. Persistent Port channel (keeps MV3 service worker awake & eliminates cold-start latency)
+chrome.runtime.onConnect.addListener((port) => {
+  if (!port || port.name !== "sap-hub-port") return;
+
+  port.onMessage.addListener((msg) => {
+    if (!msg || !msg.type) return;
+    const { type, requestId, payload } = msg;
+
+    const safePost = (out) => {
+      try { port.postMessage(out); } catch (e) {}
+    };
+
+    if (type === "PING") {
+      safePost({ type: "PONG", requestId, version: EXTENSION_VERSION, ok: true });
+      return;
+    }
+
+    if (type === "GET_ACTIVE_COOKIES") {
+      if (cachedCookies.cookie) {
+        safePost({ type: "GET_ACTIVE_COOKIES_RESP", requestId, res: cachedCookies });
+        refreshCachedCookies();
+      } else {
+        refreshCachedCookies()
+          .then((res) => safePost({ type: "GET_ACTIVE_COOKIES_RESP", requestId, res }))
+          .catch((err) => safePost({ type: "GET_ACTIVE_COOKIES_RESP", requestId, error: err.message }));
+      }
+      return;
+    }
+
+    if (type === "SAP_PROXY") {
+      handleSapProxy(payload)
+        .then((res) => safePost({ type: "SAP_PROXY_RESP", requestId, response: res }))
+        .catch((err) => safePost({ type: "SAP_PROXY_RESP", requestId, error: err.message }));
+    }
+  });
+});
+
 // Initial warm-up & stale rule cleanup
 chrome.storage.local.get(["legacyGlobalCookieMode"], (res) => {
   legacyGlobalCookieMode = !!(res && res.legacyGlobalCookieMode);
-  if (!legacyGlobalCookieMode) {
+  if (legacyGlobalCookieMode) {
+    clearSafeSessionRules();
+  } else {
     cleanupAllProxyDnrRules();
   }
 });

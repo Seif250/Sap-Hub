@@ -159,9 +159,10 @@ function Parse-Fpl9HtmlPs([string]$Html) {
     return $res
 }
 
+$rootDir = Split-Path -Parent $PSScriptRoot
 Write-Host "=================================================================" -ForegroundColor Cyan
 Write-Host "  SAP Student Hub - Automated Verification Suite" -ForegroundColor Cyan
-Write-Host "  Browser UI Runner: http://localhost:$Port/tests.html" -ForegroundColor Gray
+Write-Host "  Browser UI Runner: http://localhost:$Port/tests/tests.html" -ForegroundColor Gray
 Write-Host "=================================================================" -ForegroundColor Cyan
 
 # -------------------------------------------------------------------------
@@ -176,9 +177,25 @@ try {
 }
 
 $assets = @(
-    "index.html", "styles.css", "sap-client.js", "sap-reg-client.js",
-    "sap-service.js", "sap-reg-service.js", "bc-kb.js", "ui-kit.js",
-    "app-screens.js", "booking-modal.js", "app.js", "test-suite.js", "tests.html"
+    "index.html",
+    "src/styles/styles.css",
+    "src/vendor/tailwind.min.css",
+    "src/vendor/react.production.min.js",
+    "src/vendor/react-dom.production.min.js",
+    "src/vendor/htm.umd.js",
+    "src/sap/sap-client.js",
+    "src/sap/sap-reg-client.js",
+    "src/sap/sap-service.js",
+    "src/sap/sap-reg-service.js",
+    "src/kb/bc-kb.js",
+    "src/ui/icons.js",
+    "src/ui/ui-kit.js",
+    "src/ui/app-screens.js",
+    "src/ui/booking-modal.js",
+    "src/ui/app.js",
+    "tests/test-suite.js",
+    "tests/tests.html",
+    "tests.html"
 )
 $indexHtml = ""
 foreach ($asset in $assets) {
@@ -194,13 +211,16 @@ foreach ($asset in $assets) {
 $vers = [regex]::Matches($indexHtml, '\?v=([0-9.]+)') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique
 Report-Check "Integrity" "Unified cache-buster version across index.html" ($vers.Count -eq 1) "v=$($vers -join ',')"
 
-$sapClientTxt = Get-Content (Join-Path $PSScriptRoot "sap-client.js") -Raw
-$sapServiceTxt = Get-Content (Join-Path $PSScriptRoot "sap-service.js") -Raw
-$bcKbTxt = Get-Content (Join-Path $PSScriptRoot "bc-kb.js") -Raw
-$appTxt = Get-Content (Join-Path $PSScriptRoot "app.js") -Raw
-$bookingModalTxt = Get-Content (Join-Path $PSScriptRoot "booking-modal.js") -Raw
-$sapRegClientTxt = Get-Content (Join-Path $PSScriptRoot "sap-reg-client.js") -Raw
-$appScreensTxt = Get-Content (Join-Path $PSScriptRoot "app-screens.js") -Raw
+$sapClientTxt = Get-Content (Join-Path $rootDir "src\sap\sap-client.js") -Raw
+$sapServiceTxt = Get-Content (Join-Path $rootDir "src\sap\sap-service.js") -Raw
+$sapRegClientTxt = Get-Content (Join-Path $rootDir "src\sap\sap-reg-client.js") -Raw
+$sapRegServiceTxt = Get-Content (Join-Path $rootDir "src\sap\sap-reg-service.js") -Raw
+$bcKbTxt = Get-Content (Join-Path $rootDir "src\kb\bc-kb.js") -Raw
+$uiKitTxt = Get-Content (Join-Path $rootDir "src\ui\ui-kit.js") -Raw
+$appScreensTxt = Get-Content (Join-Path $rootDir "src\ui\app-screens.js") -Raw
+$bookingModalTxt = Get-Content (Join-Path $rootDir "src\ui\booking-modal.js") -Raw
+$appTxt = Get-Content (Join-Path $rootDir "src\ui\app.js") -Raw
+$stylesTxt = Get-Content (Join-Path $rootDir "src\styles\styles.css") -Raw
 
 Report-Check "Integrity" "sap-client.js exports FPL9 payment receipt parser" ($sapClientTxt -match 'totalPaidNet' -and $sapClientTxt -match 'mapPaymentDocType')
 Report-Check "Integrity" "sap-service.js uses tall 9800px FPL9 viewport & WebGUI session cleanup" ($sapServiceTxt -match '~webguiUserAreaHeight=9800' -and $sapServiceTxt -match '~WEBGUI_EXIT=X')
@@ -213,19 +233,19 @@ Report-Check "Integrity" "sap-client.js preserves full >12KB last row in parseBo
 Report-Check "Integrity" "sap-reg-client.js strips pseudoHidden screen-reader spans & fixes WebAssistant table ID" ($sapRegClientTxt -match 'pseudoHidden' -and $sapRegClientTxt -match 'Date in Format YYYYMMDD' -and $sapRegClientTxt -match 'headerLevel')
 Report-Check "Integrity" "app-screens.js cross-references FPL9 receipts & shows clear 4-card booking details" ($appScreensTxt -match 'fpl9Match' -and $appScreensTxt -match 'describeActor' -and $appScreensTxt -match 'Online Self-Booking')
 Report-Check "Integrity" "app-screens.js properly imports isConsultation from UIKit & calls zero hooks after early return" ($appScreensTxt -match 'const \{[^}]*\bisConsultation\b[^}]*\} = global\.UIKit' -and $appScreensTxt -notmatch 'siblingBookings = useMemo')
-Report-Check "Integrity" "sap-reg-service.js serializes fetchRegistrationRowDetails with withRegLock & local detailSession" ((Get-Content (Join-Path $PSScriptRoot "sap-reg-service.js") -Raw) -match 'function withRegLock' -and (Get-Content (Join-Path $PSScriptRoot "sap-reg-service.js") -Raw) -match 'detailSession\.cookie = cookie' -and (Get-Content (Join-Path $PSScriptRoot "sap-reg-service.js") -Raw) -notmatch 'regSession\.cookie = cookie')
+Report-Check "Integrity" "sap-reg-service.js serializes fetchRegistrationRowDetails with withRegLock & local detailSession" ($sapRegServiceTxt -match 'function withRegLock' -and $sapRegServiceTxt -match 'detailSession\.cookie = cookie' -and $sapRegServiceTxt -notmatch 'regSession\.cookie = cookie')
 Report-Check "Integrity" "app-screens.js imports isWaitlistBooking from UIKit & renders Check Seats UI" ($appScreensTxt -match 'const \{[^}]*\bisWaitlistBooking\b[^}]*\} = global\.UIKit' -and $appScreensTxt -match 'onCheckSeats' -and $appScreensTxt -match 'Check Seats' -and $appScreensTxt -match 'Waitlist')
 Report-Check "Integrity" "bc-kb.js implements B1/B2 8-term dualBandSummary & excludes waitlist from progression" ($bcKbTxt -match 'dualBandSummary' -and $bcKbTxt -match 'isDualBand \? 8 : 4' -and $bcKbTxt -match 'waitlistExcludedCount')
-Report-Check "Integrity" "sap-reg-service.js exports checkClassSeatAvailability & styles.css defines pill-purple" (((Get-Content (Join-Path $PSScriptRoot "sap-reg-service.js") -Raw) -match 'checkClassSeatAvailability') -and ((Get-Content (Join-Path $PSScriptRoot "styles.css") -Raw) -match '\.pill-purple\b'))
-Report-Check "Integrity" "UI text is English-only & removes Waitlist Arabic suffix across app-screens, booking-modal, and app.js" ((Get-Content (Join-Path $PSScriptRoot "app-screens.js") -Raw -Encoding UTF8) -notmatch '[\u0600-\u06FF]' -and (Get-Content (Join-Path $PSScriptRoot "booking-modal.js") -Raw -Encoding UTF8) -notmatch '[\u0600-\u06FF]' -and (Get-Content (Join-Path $PSScriptRoot "app.js") -Raw -Encoding UTF8) -notmatch 'advisorNoteAr' -and (Get-Content (Join-Path $PSScriptRoot "app.js") -Raw -Encoding UTF8) -notmatch '\u063A\u064A\u0631 \u062D\u0627\u0636\u0631')
+Report-Check "Integrity" "sap-reg-service.js exports checkClassSeatAvailability & styles.css defines pill-purple" (($sapRegServiceTxt -match 'checkClassSeatAvailability') -and ($stylesTxt -match '\.pill-purple\b'))
+Report-Check "Integrity" "UI text is English-only & removes Waitlist Arabic suffix across app-screens, booking-modal, and app.js" ((Get-Content (Join-Path $rootDir "src\ui\app-screens.js") -Raw -Encoding UTF8) -notmatch '[\u0600-\u06FF]' -and (Get-Content (Join-Path $rootDir "src\ui\booking-modal.js") -Raw -Encoding UTF8) -notmatch '[\u0600-\u06FF]' -and (Get-Content (Join-Path $rootDir "src\ui\app.js") -Raw -Encoding UTF8) -notmatch 'advisorNoteAr' -and (Get-Content (Join-Path $rootDir "src\ui\app.js") -Raw -Encoding UTF8) -notmatch '\u063A\u064A\u0631 \u062D\u0627\u0636\u0631')
 Report-Check "Integrity" "app.js defaults BookingHistory & RecentBookings to Start descending with parseBookingActionMs tie-break" ($appTxt -match 'useState\(\{ key: "start", dir: -1 \}\)' -and $appTxt -match 'function parseBookingActionMs' -and $appTxt -notmatch 'studySeqRank' -and $appTxt -match 'r\.bookingTime')
-Report-Check "Integrity" "ui-kit.js defines clock/plus icons & Check Seats is restricted to Waitlist only" ((Get-Content (Join-Path $PSScriptRoot "ui-kit.js") -Raw -Encoding UTF8) -match '\bclock:' -and (Get-Content (Join-Path $PSScriptRoot "app.js") -Raw -Encoding UTF8) -match 'showSeatCheckBtn = Boolean\(!isCons && onCheckSeats && isWL\)' -and $appScreensTxt -match '!isConsultType && isWaitlistRow && onCheckSeats')
-Report-Check "Integrity" "6-month attendance gap triggers New PT Required across bc-kb, ui-kit, app, and booking-modal" ((Get-Content (Join-Path $PSScriptRoot "bc-kb.js") -Raw -Encoding UTF8) -match 'function extractCourseEndDate' -and (Get-Content (Join-Path $PSScriptRoot "bc-kb.js") -Raw -Encoding UTF8) -match 'needsNewPTDueToInactivity' -and (Get-Content (Join-Path $PSScriptRoot "ui-kit.js") -Raw -Encoding UTF8) -match 'New PT Required \(6M\+ Gap\)' -and (Get-Content (Join-Path $PSScriptRoot "app.js") -Raw -Encoding UTF8) -match 'needsNewPTDueToInactivity' -and (Get-Content (Join-Path $PSScriptRoot "booking-modal.js") -Raw -Encoding UTF8) -match 'needsNewPTDueToInactivity')
+Report-Check "Integrity" "ui-kit.js defines clock/plus icons & Check Seats is restricted to Waitlist only" ((Get-Content (Join-Path $rootDir "src\ui\ui-kit.js") -Raw -Encoding UTF8) -match '\bclock:' -and (Get-Content (Join-Path $rootDir "src\ui\app.js") -Raw -Encoding UTF8) -match 'showSeatCheckBtn = Boolean\(!isCons && onCheckSeats && isWL\)' -and $appScreensTxt -match '!isConsultType && isWaitlistRow && onCheckSeats')
+Report-Check "Integrity" "6-month attendance gap triggers New PT Required across bc-kb, ui-kit, app, and booking-modal" ((Get-Content (Join-Path $rootDir "src\kb\bc-kb.js") -Raw -Encoding UTF8) -match 'function extractCourseEndDate' -and (Get-Content (Join-Path $rootDir "src\kb\bc-kb.js") -Raw -Encoding UTF8) -match 'needsNewPTDueToInactivity' -and (Get-Content (Join-Path $rootDir "src\ui\ui-kit.js") -Raw -Encoding UTF8) -match 'New PT Required \(6M\+ Gap\)' -and (Get-Content (Join-Path $rootDir "src\ui\app.js") -Raw -Encoding UTF8) -match 'needsNewPTDueToInactivity' -and (Get-Content (Join-Path $rootDir "src\ui\booking-modal.js") -Raw -Encoding UTF8) -match 'needsNewPTDueToInactivity')
 Report-Check "Integrity" "bc-kb.js & sap-reg-client.js match Waiting list registration in isWaitlistBooking" ($bcKbTxt -match 'wait\(\?:ing\)\?' -and $sapRegClientTxt -match 'wait\(\?:ing\)\?' -and $bcKbTxt -notmatch '/wait\\s\*list/' -and $sapRegClientTxt -notmatch '/wait\\s\*list/')
-Report-Check "Integrity" "V_LIST seat capacity parser handles nested tables & displays Remain/Max seats" ($sapRegClientTxt -match 'DEFAULT_VLIST_HEADER_MAP' -and $sapRegClientTxt -match 'function parseVListHeaders' -and $sapRegClientTxt -match 'function parseSapIntCapacity' -and (Get-Content (Join-Path $PSScriptRoot "sap-reg-service.js") -Raw -Encoding UTF8) -match 'parseVListHeaders' -and (Get-Content (Join-Path $PSScriptRoot "booking-modal.js") -Raw -Encoding UTF8) -match 'c\.maxCapacity')
-Report-Check "Integrity" "Per-child booking workspaces, sibling slot matching & live streaming performance (v10.0)" ($sapRegClientTxt -match 'function buildClassSlotKeys' -and $sapRegClientTxt -match 'function computeSiblingScheduleMatches' -and (Get-Content (Join-Path $PSScriptRoot "sap-reg-service.js") -Raw -Encoding UTF8) -match 'onPartialClasses' -and (Get-Content (Join-Path $PSScriptRoot "sap-reg-service.js") -Raw -Encoding UTF8) -match 'prefetchGuardians' -and (Get-Content (Join-Path $PSScriptRoot "sap-service.js") -Raw -Encoding UTF8) -match 'currentBookings' -and $appTxt -match 'bookingWorkspaces' -and $appTxt -match 'otherChildrenWorkspaces' -and (Get-Content (Join-Path $PSScriptRoot "booking-modal.js") -Raw -Encoding UTF8) -match 'savedWorkspace' -and (Get-Content (Join-Path $PSScriptRoot "booking-modal.js") -Raw -Encoding UTF8) -match 'Same Slot')
-Report-Check "Integrity" "Max-5 Recent LRU with >5 group retention, no numbers on pills, & strict sibling-only header switcher (v10.1)" ($sapRegClientTxt -match 'function updateRecentStudentsList' -and $sapRegClientTxt -match 'function resolveSiblingGroupMembers' -and $appTxt -match 'familyGroups' -and $appTxt -match 'onPickRecent' -and $appTxt -match 'siblingIds\.has' -and $appTxt -notmatch 'studentNumber\.slice\(-4\)' -and (Get-Content (Join-Path $PSScriptRoot "booking-modal.js") -Raw -Encoding UTF8) -match 'Siblings:')
-Report-Check "Integrity" "Bounded memory pruning across fpl9Cache, scheduleCache, regDetailsCache & seatCheckMap (v10.2)" ($sapServiceTxt -match 'MAX_FPL9_CACHE' -and $sapServiceTxt -match 'pruneBalanceCache' -and (Get-Content (Join-Path $PSScriptRoot "sap-reg-service.js") -Raw -Encoding UTF8) -match 'MAX_SCHEDULE_CACHE' -and (Get-Content (Join-Path $PSScriptRoot "sap-reg-service.js") -Raw -Encoding UTF8) -match 'setBoundedScheduleCache' -and $appTxt -match 'setRegDetailsCache\(\(prev\)' -and $appTxt -match 'setSeatCheckMap\(\(prev\)' -and $appTxt -match 'Svc\.pruneBalanceCache')
+Report-Check "Integrity" "V_LIST seat capacity parser handles nested tables & displays Remain/Max seats" ($sapRegClientTxt -match 'DEFAULT_VLIST_HEADER_MAP' -and $sapRegClientTxt -match 'function parseVListHeaders' -and $sapRegClientTxt -match 'function parseSapIntCapacity' -and (Get-Content (Join-Path $rootDir "src\sap\sap-reg-service.js") -Raw -Encoding UTF8) -match 'parseVListHeaders' -and (Get-Content (Join-Path $rootDir "src\ui\booking-modal.js") -Raw -Encoding UTF8) -match 'c\.maxCapacity')
+Report-Check "Integrity" "Per-child booking workspaces, sibling slot matching & live streaming performance (v10.0)" ($sapRegClientTxt -match 'function buildClassSlotKeys' -and $sapRegClientTxt -match 'function computeSiblingScheduleMatches' -and (Get-Content (Join-Path $rootDir "src\sap\sap-reg-service.js") -Raw -Encoding UTF8) -match 'onPartialClasses' -and (Get-Content (Join-Path $rootDir "src\sap\sap-reg-service.js") -Raw -Encoding UTF8) -match 'prefetchGuardians' -and (Get-Content (Join-Path $rootDir "src\sap\sap-service.js") -Raw -Encoding UTF8) -match 'currentBookings' -and $appTxt -match 'bookingWorkspaces' -and $appTxt -match 'otherChildrenWorkspaces' -and (Get-Content (Join-Path $rootDir "src\ui\booking-modal.js") -Raw -Encoding UTF8) -match 'savedWorkspace' -and (Get-Content (Join-Path $rootDir "src\ui\booking-modal.js") -Raw -Encoding UTF8) -match 'Same Slot')
+Report-Check "Integrity" "Max-5 Recent LRU with >5 group retention, no numbers on pills, & strict sibling-only header switcher (v10.1)" ($sapRegClientTxt -match 'function updateRecentStudentsList' -and $sapRegClientTxt -match 'function resolveSiblingGroupMembers' -and $appTxt -match 'familyGroups' -and $appTxt -match 'onPickRecent' -and $appTxt -match 'siblingIds\.has' -and $appTxt -notmatch 'studentNumber\.slice\(-4\)' -and (Get-Content (Join-Path $rootDir "src\ui\booking-modal.js") -Raw -Encoding UTF8) -match 'Siblings:')
+Report-Check "Integrity" "Bounded memory pruning across fpl9Cache, scheduleCache, regDetailsCache & seatCheckMap (v10.2)" ($sapServiceTxt -match 'MAX_FPL9_CACHE' -and $sapServiceTxt -match 'pruneBalanceCache' -and (Get-Content (Join-Path $rootDir "src\sap\sap-reg-service.js") -Raw -Encoding UTF8) -match 'MAX_SCHEDULE_CACHE' -and (Get-Content (Join-Path $rootDir "src\sap\sap-reg-service.js") -Raw -Encoding UTF8) -match 'setBoundedScheduleCache' -and $appTxt -match 'setRegDetailsCache\(\(prev\)' -and $appTxt -match 'setSeatCheckMap\(\(prev\)' -and $appTxt -match 'Svc\.pruneBalanceCache')
 
 # -------------------------------------------------------------------------
 # 2. Core FPL9 Number & Accounting Unit Checks
