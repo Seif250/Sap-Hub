@@ -53,7 +53,7 @@
           <span className="pill pill-amber shrink-0">Retest first</span>
         </div>
       ` : null}
-      <div className="card p-3.5 grid grid-cols-[1.35fr_1fr] gap-4">
+      <div className="card p-4 grid grid-cols-1 lg:grid-cols-[1.35fr_1fr] gap-4">
       <div className="min-w-0">
         <div className="flex items-center justify-between mb-2">
           <div className="font-semibold flex items-center gap-2"><${Icon} name="coins" className="muted" />${q.courseTitle}</div>
@@ -101,7 +101,7 @@
         </div>
       </div>
 
-      <div className="min-w-0 border-l pl-4 flex flex-col" style=${{ borderColor: "var(--line)" }}>
+      <div className="min-w-0 border-t pt-3 lg:border-t-0 lg:pt-0 lg:border-l lg:pl-4 flex flex-col" style=${{ borderColor: "var(--line)" }}>
         <div className="font-semibold flex items-center gap-2 mb-2"><${Icon} name="card" className="muted" />Installments (Credit Card)</div>
         ${q.installmentEligible
         ? html`<div className="space-y-1.5">
