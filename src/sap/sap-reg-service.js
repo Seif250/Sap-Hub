@@ -793,12 +793,62 @@
   }
 
   /**
-   * Searches across ALL 6 British Council Egypt Teaching Centres for the student's recommended level!
+   * Searches across ALL British Council Egypt Teaching Centres for the student's recommended level!
+   * Uses fast SAP Gateway OData (Z_ATTENDENCE_TRACKING_SRV/PersonsEventsSet, ~800ms for all 6 branches)
+   * to skip empty branches immediately (0ms) and prioritize branches that have matching classes first,
+   * while still using live Web Dynpro for exact seat counts & booking handles on matching branches.
    */
   async function searchAllBranchesSchedules({ studentId, levelStr, isAdult = true, year = "2026", eventType = "", subLevelFilter = "", onBranchResult, onPartialBranchClasses, onStep }) {
     const resultsByBranch = {};
+    const odata = global.SapService && global.SapService.odata;
+
+    // Step 1: Fast parallel OData pre-check across all 6 Egypt centres (~0ms if prewarmed, ~800ms cold, 4s safety cap)
+    let odataByCentre = null;
+    if (odata && typeof odata.getAllEgyptClasses === "function") {
+      try {
+        onStep && onStep("Scanning all 6 Egypt branches via SAP OData…");
+        const odataRes = await Promise.race([
+          odata.getAllEgyptClasses({ academicYear: year }),
+          new Promise((resolve) => setTimeout(() => resolve(null), 4000)),
+        ]);
+        if (odataRes && odataRes.byCentreKey) {
+          odataByCentre = odataRes.byCentreKey;
+        }
+      } catch (_) {
+        odataByCentre = null;
+      }
+    }
+
+    const activeBranches = [];
     for (const centre of SAP.TEACHING_CENTRES) {
       const resolved = SAP.resolveSapCourseForLevel(centre.code, levelStr, isAdult);
+      const sapKey = centre.sapCentreKey || centre.key;
+      const centreOData = odataByCentre ? odataByCentre[sapKey] : null;
+
+      if (
+        Array.isArray(centreOData) &&
+        centreOData.length > 0 &&
+        typeof odata.branchHasCourseInOData === "function" &&
+        !odata.branchHasCourseInOData(centreOData, resolved.courseCode, resolved.courseSuffix)
+      ) {
+        // OData confirmed this branch has classes for this year, and 0 match this course -> skip Web Dynpro instantly!
+        resultsByBranch[centre.key] = {
+          centre,
+          courseCode: resolved.courseCode,
+          classes: [],
+          error: null,
+          skippedViaOData: true,
+        };
+        onBranchResult && onBranchResult(centre.key, resultsByBranch[centre.key]);
+      } else {
+        activeBranches.push({ centre, resolved, hasODataHit: Array.isArray(centreOData) && centreOData.length > 0 });
+      }
+    }
+
+    // Prioritize branches confirmed by OData first so live schedules stream to the user immediately
+    activeBranches.sort((a, b) => (b.hasODataHit ? 1 : 0) - (a.hasODataHit ? 1 : 0));
+
+    for (const { centre, resolved } of activeBranches) {
       onStep && onStep(`Checking ${centre.shortName} (${resolved.courseCode})…`);
       try {
         const res = await searchAvailableClasses({

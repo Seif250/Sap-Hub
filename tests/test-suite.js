@@ -1046,6 +1046,85 @@
     }
 
     // =========================================================================
+    // 5b. SAP OData Service Unit Tests (Date/Time, Branch Matcher, FPL9 Mapper)
+    // =========================================================================
+    if (Svc && Svc.odata) {
+      const od = Svc.odata;
+      const dParsed = od.parseODataDate("/Date(1768435200000)/");
+      const tParsed = od.parseODataTime("PT09H00M00S");
+      assert(
+        "SAP OData",
+        "Parses SAP OData V2 /Date(...) and Edm.Time PT.. strings accurately",
+        dParsed === "2026-01-15" && tParsed === "09:00",
+        `date=${dParsed}, time=${tParsed}`
+      );
+
+      const mockCentreClasses = [
+        { courseCode: "AGU-BCE", classTitle: "AGU British Council English 10L" },
+        { courseCode: "AGU-IELTS AD", classTitle: "AGU-IELTS Coach Sun/Mon18:00-19:30 A T4" },
+        { courseCode: "AGU-LTWT", classTitle: "AGU Timmy Ducks Sat10:00" },
+      ];
+      assert(
+        "SAP OData",
+        "branchHasCourseInOData matches exact, IELTS AD alias, LTWT alias, skips absent courses, and never false-skips empty cache",
+        od.branchHasCourseInOData(mockCentreClasses, "AGU-BCE", "BCE") === true &&
+          od.branchHasCourseInOData(mockCentreClasses, "AGU-IELTS", "IELTS") === true &&
+          od.branchHasCourseInOData(mockCentreClasses, "AGU-LTWT", "LTWT") === true &&
+          od.branchHasCourseInOData(mockCentreClasses, "AGU-PP6", "PP6") === false &&
+          od.branchHasCourseInOData([], "AGU-PP6", "PP6") === true,
+        "BCE=true, IELTS=true, LTWT=true, absent PP6=false, emptyCache=true"
+      );
+
+      const mappedBal = od.toAccountBalanceResult([
+        {
+          businessPartner: "61330599",
+          documentNumber: "10001",
+          itemNumber: "001",
+          itemText: "Course Fee",
+          documentType: "F1",
+          amount: 5000,
+          currency: "EGP",
+          isOpen: false,
+          documentDate: "2026-01-10",
+          dueDate: "2026-01-15",
+          courseCode: "AGU-BCE",
+          courseName: "British Council English",
+          clearingDocument: "90001",
+        },
+        {
+          businessPartner: "61330599",
+          documentNumber: "20001",
+          itemNumber: "001",
+          itemText: "Card Payment",
+          documentType: "CP",
+          amount: -5000,
+          currency: "EGP",
+          isOpen: false,
+          documentDate: "2026-01-10",
+          dueDate: "2026-01-10",
+          courseCode: "AGU-BCE",
+          clearingDocument: "90001",
+        },
+      ]);
+      assert(
+        "SAP OData",
+        "toAccountBalanceResult maps OData FPL9 items into SAPClient.parseAccountBalance schema",
+        Boolean(
+          mappedBal &&
+            mappedBal.fetchedFromSap === true &&
+            mappedBal.source === "odata" &&
+            mappedBal.isSettled === true &&
+            mappedBal.open === 0 &&
+            mappedBal.debit === 5000 &&
+            mappedBal.credit === 5000 &&
+            mappedBal.payments.length === 1 &&
+            mappedBal.payments[0].netAmount === 5000
+        ),
+        `open=${mappedBal.open}, debit=${mappedBal.debit}, credit=${mappedBal.credit}, payments=${mappedBal.payments.length}`
+      );
+    }
+
+    // =========================================================================
     // 6. Optional Live SAP FPL9 Smoke Test (when options.live === true)
     // =========================================================================
     if (options.live && Svc && Svc.fetchStudentAccountBalance) {

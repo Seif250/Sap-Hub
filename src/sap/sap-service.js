@@ -554,6 +554,19 @@
         console.warn("Direct FPL9 WebGUI balance check failed:", e);
       }
 
+      // 1b. Fast OData Fallback (ZCM_C_CADOCUMENTBPITEMKPI2_CDS) — zero SAP GUI session slots consumed
+      if (global.SapService && global.SapService.odata && typeof global.SapService.odata.getAccountBalanceOData === "function") {
+        try {
+          const odataBal = await global.SapService.odata.getAccountBalanceOData(cleanId, { cookie: effectiveCookie });
+          if (odataBal && odataBal.fetchedFromSap) {
+            setBoundedFpl9Cache(cleanId, odataBal);
+            return odataBal;
+          }
+        } catch (e) {
+          console.warn("OData FPL9 fallback check failed:", e);
+        }
+      }
+
       // 2. Fallback: Check recorder cache only if it explicitly belongs to this studentId
       try {
         const recentRes = await fetch("/api/recorder/recent").then((r) => r.json()).catch(() => null);
@@ -1212,6 +1225,10 @@
         } else if (!/SAP_SESSIONID/i.test(getCookie())) {
           return null;
         }
+        // Pre-warm all 6 Egypt branches' OData class catalog in parallel (non-blocking, zero SAP locks!)
+        if (global.SapService && global.SapService.odata && typeof global.SapService.odata.getAllEgyptClasses === "function") {
+          global.SapService.odata.getAllEgyptClasses({ academicYear: String(new Date().getFullYear()) }).catch(() => {});
+        }
         return await withSapLock(async () => {
           if (session && Date.now() - lastActivityTs < 10 * 60 * 1000) return session;
           return connect();
@@ -1243,6 +1260,7 @@
       lastActivityTs = 0;
       fpl9Cache.clear();
       fpl9InFlight.clear();
+      if (global.SapService.odata && global.SapService.odata.clearCache) global.SapService.odata.clearCache();
       if (global.SapService._resetRegSession) global.SapService._resetRegSession();
     },
     invalidateBalanceCache: (studentId) => {
