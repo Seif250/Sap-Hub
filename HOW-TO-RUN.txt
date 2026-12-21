@@ -1,0 +1,16 @@
+﻿SAP Student Hub - Portable Edition (Zero Admin)
+
+Method 1 - Easiest (ZERO browser extension needed):
+  1. Double-click sap-hub-app.exe.
+  2. Click the 'SAP Sign-In' tab inside the app and sign in once.
+  3. Cookies auto-sync and it switches back to Sales Assistant automatically!
+
+Method 2 - Browser + Extension:
+  1. Run scripts\install-extension.bat (copies path & opens edge://extensions),
+     enable Developer Mode, click Load unpacked, press Ctrl+V and Enter.
+  2. Double-click sap-hub-server.exe (starts silently & opens http://localhost:8787).
+
+Optional helpers (inside scripts\):
+  - scripts\enable-startup.bat  : Auto-start server silently on Windows login.
+  - scripts\disable-startup.bat : Remove from Windows Startup Apps.
+  - scripts\stop-sap-hub.bat    : Stop the running background server.
